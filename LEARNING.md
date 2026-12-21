@@ -93,3 +93,12 @@ Open-weight models (Qwen, Llama, gpt-oss, ...) can be run by anyone. Hosted prov
 - **Lesson: hosted models disappear.** The model we planned around had already been shut down. Because model IDs belong in config, the fix is one line rather than a code change.
 - **Lesson: tests should be free by default.** Plain `pytest` skips anything marked `integration` or `eval`, so running it never spends money.
 - **Where to look:** `pyproject.toml`, `uv.lock`, `DECISIONS.md` D-022.
+
+### 2026-12-21 · Phase 0 · P0.3: Configuration and logging
+- **What changed:** the package folders, typed settings, two YAML config files, JSON logging and a `config-check` command.
+- **Concept: secrets vs configuration.** A secret (API key) lives in `.env`, which git ignores. A choice (which model, what threshold) lives in YAML, so you can see in git when and why it changed.
+- **Concept: fail early.** Without validation, a typo like `temprature: 0` is silently ignored and you find out weeks later from odd results. With `extra="forbid"` the program refuses to start and names the key.
+- **Concept: model tiers.** Code says "use the `bulk` tier", not a model name. Swapping models is then a one-line YAML edit, which you needed once already (the Qwen shutdown).
+- **Concept: structured logging.** Each log line is JSON with fields such as `tenant_id` and `document_id`, so you can filter every line for one document. The ids are cleared between requests so one firm's id never appears on another's log lines.
+- **Where to look:** `core/config.py`, `core/logging.py`, `config/`, `tests/unit/test_config.py`.
+- **Try it:** break a key in `config/models.yaml`, run `config-check`, read the error, then undo.

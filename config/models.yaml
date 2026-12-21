@@ -1,0 +1,33 @@
+# Which model does which job. Code asks for a tier, never a model id.
+# Catalogues change: re-check ids and prices against the provider before relying on them.
+providers:
+  groq:
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    region: us
+    supports_batch: false # paid Developer plan only (D-022)
+  openrouter:
+    base_url: https://openrouter.ai/api/v1
+    api_key_env: OPENROUTER_API_KEY
+    region: varies
+  ollama:
+    base_url: http://localhost:11434/v1 # OLLAMA_BASE_URL overrides this (P0.7)
+    api_key_env: null
+    region: local
+
+# supports_json_schema stays false until a smoke test proves it (P0.7).
+tiers:
+  bulk: { provider: groq, model: openai/gpt-oss-20b }
+  hard: { provider: groq, model: openai/gpt-oss-120b }
+  local: { provider: ollama, model: "qwen3:4b" }
+  fallback: { provider: openrouter, model: openai/gpt-oss-20b } # id and price NOT verified
+
+embedding: { model: BAAI/bge-m3, batch_size: 8 }
+reranker: { model: BAAI/bge-reranker-v2-m3, batch_size: 8 }
+
+# USD per 1M tokens.
+prices:
+  groq/openai/gpt-oss-20b: { input: 0.17, output: 0.36, as_of: 2026-12-21 }
+  groq/openai/gpt-oss-120b: { input: 0.33, output: 0.71, as_of: 2026-12-21 }
+  # Placeholder: copies the Groq price until OpenRouter's is checked (P0.7).
+  openrouter/openai/gpt-oss-20b: { input: 0.17, output: 0.36, as_of: 2026-12-21 }

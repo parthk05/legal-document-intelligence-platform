@@ -143,3 +143,10 @@ Every significant technical decision, why it was made, and what we gave up. Newe
 - Decision: `bulk` = `openai/gpt-oss-20b` ($0.17 in / $0.36 out per 1M tokens), `hard` = `openai/gpt-oss-120b` ($0.33 / $0.71). Prices from Groq's models page, 2026-12-21. Develop on Groq's free plan; unit tests use FakeLLM and never call a provider.
 - Alternatives: `qwen/qwen3.8-27b` ($0.80 / $4.00, preview only); Ollama alone (free, but slow on a CPU laptop with 15 GB RAM).
 - Consequences: The free plan is rate-limited and has no batch mode. Check the account's own limits page before planning bulk runs. D-021 (no real client documents) still applies.
+
+## D-023: Two kinds of configuration, both validated strictly
+- Date: 2026-12-21 · Status: Accepted · Decided by: Claude
+- Context: Secrets must stay out of git, while model and threshold choices should be reviewed in git.
+- Decision: Secrets and per-machine values come from environment variables or `.env` (`Settings`, secrets as `SecretStr`). Models, prices and thresholds come from `config/*.yaml`, loaded into Pydantic models that reject unknown keys, unknown providers, missing tiers or severities, and hosted models without a price. `supports_json_schema` is set per tier (model), not per provider, following D-014, and starts `false`.
+- Alternatives: Plain dictionaries (typos fail late or silently); everything in environment variables (no history, awkward for nested tables).
+- Consequences: A new config key needs a matching model field.

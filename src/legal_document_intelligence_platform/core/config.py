@@ -1,0 +1,150 @@
+"""Typed configuration.
+
+Two sources, on purpose:
+- `Settings`: secrets and per-machine values, from environment variables or `.env`.
+- `config/*.yaml`: choices we review in git (models, prices, thresholds).
+
+Both are validated on load, so a typo fails at startup and not halfway through a document.
+"""
+
+from datetime import date
+from enum import StrEnum
+from pathlib import Path
+from typing import Annotated, Self
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    # env_ignore_empty: `GROQ_API_KEY=` means "not set", not "the empty string".
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", env_ignore_empty=True, extra="ignore"
+    )
+
+    # SecretStr hides the value in logs and tracebacks. URLs can contain passwords.
+    database_url: SecretStr = SecretStr("postgresql+psycopg://ldip_app@localhost:5432/ldip")
+    redis_url: SecretStr = SecretStr("redis://localhost:6379/0")
+    s3_endpoint_url: str = "http://localhost:9000"
+    s3_access_key: SecretStr | None = None
+    s3_secret_key: SecretStr | None = None
+    s3_bucket: str = "documents"
+    jwt_secret: SecretStr | None = None
+
+    groq_api_key: SecretStr | None = None
+    openrouter_api_key: SecretStr | None = None
+    ollama_base_url: str = "http://localhost:11434/v1"
+
+    log_level: str = "INFO"
+    config_dir: Path = Path("config")
+    playbooks_dir: Path = Path("playbooks")
+
+    def api_key(self, env_name: str) -> SecretStr | None:
+        """The key a provider names in models.yaml, e.g. `GROQ_API_KEY`."""
+        value = getattr(self, env_name.lower(), None)
+        return value if isinstance(value, SecretStr) else None
+
+
+class StrictModel(BaseModel):
+    """Base for YAML config: unknown keys are errors, so typos don't pass silently."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Provider(StrictModel):
+    base_url: str
+    api_key_env: str | None
+    region: str
+    supports_batch: bool = False
+
+
+class Tier(StrictModel):
+    provider: str
+    model: str
+    temperature: float = Field(default=0.0, ge=0, le=2)
+    supports_json_schema: bool = False
+
+
+class LocalModel(StrictModel):
+    """A model we run ourselves with sentence-transformers."""
+
+    model: str
+    batch_size: int = Field(gt=0)
+
+
+class Price(StrictModel):
+    """USD per 1 million tokens."""
+
+    input: float = Field(ge=0)
+    output: float = Field(ge=0)
+    as_of: date
+
+
+class ModelsConfig(StrictModel):
+    providers: dict[str, Provider]
+    tiers: dict[str, Tier]
+    embedding: LocalModel
+    reranker: LocalModel
+    prices: dict[str, Price]  # keyed "provider/model"
+
+    @model_validator(mode="after")
+    def check_references(self) -> Self:
+        missing = {"bulk", "hard", "local", "fallback"} - self.tiers.keys()
+        if missing:
+            raise ValueError(f"missing tiers: {sorted(missing)}")
+        for name, tier in self.tiers.items():
+            provider = self.providers.get(tier.provider)
+            if provider is None:
+                raise ValueError(f"tier '{name}' uses unknown provider '{tier.provider}'")
+            # A paid model without a price would be logged as free.
+            key = f"{tier.provider}/{tier.model}"
+            if provider.api_key_env is not None and key not in self.prices:
+                raise ValueError(f"tier '{name}' has no price entry for '{key}'")
+        return self
+
+
+class Severity(StrEnum):
+    CRITICAL = "critical"
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+
+
+Fraction = Annotated[float, Field(ge=0, le=1)]
+
+
+class SeverityThresholds(StrictModel):
+    auto_publish: Fraction | None  # None: never publish without a human
+    human_below: Fraction
+    audit_sample: Fraction
+
+    @model_validator(mode="after")
+    def check_order(self) -> Self:
+        if self.auto_publish is not None and self.human_below >= self.auto_publish:
+            raise ValueError("human_below must be lower than auto_publish")
+        return self
+
+
+class ThresholdsConfig(StrictModel):
+    routing: dict[Severity, SeverityThresholds]
+
+    @model_validator(mode="after")
+    def check_all_severities(self) -> Self:
+        missing = set(Severity) - self.routing.keys()
+        if missing:
+            raise ValueError(f"missing severities: {sorted(missing)}")
+        return self
+
+
+def _read_yaml(path: Path) -> object:
+    with path.open(encoding="utf-8") as file:
+        return yaml.safe_load(file)
+
+
+def load_models_config(config_dir: Path) -> ModelsConfig:
+    return ModelsConfig.model_validate(_read_yaml(config_dir / "models.yaml"))
+
+
+def load_thresholds_config(config_dir: Path) -> ThresholdsConfig:
+    return ThresholdsConfig.model_validate(_read_yaml(config_dir / "thresholds.yaml"))

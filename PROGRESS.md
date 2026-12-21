@@ -20,7 +20,7 @@ Legend: ✅ done · 🟡 in progress · ⬜ not started · ⛔ blocked
 |---|---|---|---|
 | P0.1 | Project docs | ✅ | |
 | P0.2 | Python tooling and dependencies | ✅ | `extraction` and `ml` groups resolved, not installed locally |
-| P0.3 | Package skeleton and config | ⬜ | |
+| P0.3 | Package skeleton and config | ✅ | |
 | P0.4 | Docker Compose infrastructure | ⬜ | |
 | P0.5 | DB schema, migrations, RLS | ⬜ | |
 | P0.6 | Object storage | ⬜ | |
@@ -45,6 +45,12 @@ Tracked here as each phase starts (step IDs as in `IMPLEMENTATION.md`).
 | Cost per document (Base) | from cost model | n/a | |
 
 ## Log
+
+### 2026-12-21: Package skeleton and config (P0.3)
+- Added the package folders, `core/config.py`, `core/logging.py`, `cli.py` (`config-check` command), `config/models.yaml`, `config/thresholds.yaml`, `playbooks/`, and tests for config and logging.
+- Verified: ruff, mypy and 12 unit tests pass; `config-check` accepts the repo config (no API keys set yet).
+- Not yet verified: the OpenRouter fallback model ID and price, and JSON-schema support for any model (check in P0.7).
+- Next: P0.4 (Docker Compose; needs Docker Desktop running).
 
 ### 2026-12-21: Python tooling (P0.2)
 - Added dependencies and groups, ruff/mypy/pytest config (`pyproject.toml`, `uv.lock`), `.gitignore`, `.pre-commit-config.yaml`, `.env.example`, a first test (`tests/unit/test_package.py`) and a real `README.md`.

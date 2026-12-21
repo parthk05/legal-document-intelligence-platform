@@ -29,7 +29,7 @@ Goal: a running skeleton with infra, schema, LLM adapter, config and eval harnes
 - Create the folders from CLAUDE.md "Repository layout", each with `__init__.py`.
 - `pkg/core/config.py`: `Settings(BaseSettings)`, covering DB URL, Redis URL, MinIO endpoint and keys, JWT secret, provider API keys (`GROQ_API_KEY`, `OPENROUTER_API_KEY`), `OLLAMA_BASE_URL`, paths to `config/` and `playbooks/`.
 - `pkg/core/logging.py`: structlog JSON logs with `request_id`, `tenant_id`, `document_id` bound in context.
-- `config/models.yaml`: providers (base_url, api-key env var, region, supports_json_schema, supports_batch) and tiers:
+- `config/models.yaml`: providers (base_url, api-key env var, region, supports_batch), tiers (each with `supports_json_schema`), embedding, reranker and prices (D-023). Sketch (the real file is the source of truth):
   ```yaml
   providers:
     groq:       {base_url: https://api.groq.com/openai/v1, api_key_env: GROQ_API_KEY, region: us}
@@ -43,7 +43,7 @@ Goal: a running skeleton with infra, schema, LLM adapter, config and eval harnes
   prices:  # USD per 1M tokens, date-stamped, from pricing pages
   ```
 - `config/thresholds.yaml`: the PLAN §5 routing table.
-- `pkg/__init__.py` `main()` → Typer CLI (`ldip`-style subcommands later: `ingest`, `eval`, `seed`).
+- `pkg/__init__.py` `main()` → Typer CLI in `pkg/cli.py`: `config-check` now; `ingest`, `eval`, `seed` later.
 - **Done when:** `Settings()` loads from `.env`; YAML configs load into Pydantic models with validation; unit test covers config loading.
 
 ### P0.4 Docker Compose infrastructure

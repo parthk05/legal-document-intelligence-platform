@@ -1,0 +1,9 @@
+# Where a finding goes, by severity and confidence score (PLAN.md §5).
+#   score >= auto_publish  -> published (audit_sample of these also go to a human)
+#   score >= human_below   -> review agents
+#   otherwise              -> human
+routing:
+  critical: { auto_publish: null, human_below: 0.80, audit_sample: 1.0 }
+  high: { auto_publish: 0.95, human_below: 0.70, audit_sample: 0.10 }
+  medium: { auto_publish: 0.90, human_below: 0.60, audit_sample: 0.05 }
+  low: { auto_publish: 0.85, human_below: 0.50, audit_sample: 0.02 }

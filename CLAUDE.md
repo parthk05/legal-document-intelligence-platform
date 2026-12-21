@@ -39,6 +39,7 @@ Python package name stays `legal_document_intelligence_platform` (decision D-009
 
 ```
 src/legal_document_intelligence_platform/
+  cli.py       command-line entry point
   core/        config, logging, security (JWT, hashing), tenancy context
   db/          SQLAlchemy models, session, RLS helpers
   storage/     ObjectStore interface + MinIO/S3 implementation
@@ -71,6 +72,7 @@ uv sync                                   # install runtime + dev deps
 uv sync --group extraction --group ml     # also PDF/OCR libs and torch (large; normally only in the worker image)
 uv run ruff check . && uv run ruff format --check .
 uv run mypy src
+uv run legal-document-intelligence-platform config-check   # validate .env and config/*.yaml
 uv run pytest                             # unit tests (no network, FakeLLM)
 uv run pytest -m integration              # needs docker compose up
 docker compose up -d postgres redis minio # local infra

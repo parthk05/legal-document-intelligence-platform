@@ -1,6 +1,6 @@
 # Legal Document Intelligence Platform
 
-Cited search, clause extraction and risk review over legal documents, for Indian small and mid-sized law firms. Early build: only the Python tooling exists so far. See `PROGRESS.md`.
+Cited search, clause extraction and risk review over legal documents, for Indian small and mid-sized law firms. Early build: tooling, package skeleton and configuration exist; no document features yet. See `PROGRESS.md`.
 
 ## Set up
 
@@ -11,6 +11,7 @@ uv sync                      # create .venv and install dependencies
 uv run pytest                # offline tests, no API key needed
 uv run ruff check . && uv run ruff format --check .
 uv run mypy src
+uv run legal-document-intelligence-platform config-check   # validate settings and config/*.yaml
 uv run pre-commit install    # optional: run the checks on every commit
 ```
 
