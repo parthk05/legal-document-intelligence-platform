@@ -1,0 +1,30 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+dist/
+build/
+
+# Secrets: only .env.example is committed
+.env
+.env.*
+!.env.example
+
+# Client, gold-set and dev documents never enter git (CLAUDE.md §4)
+/data/
+/eval_runs/
+
+# Frontend
+node_modules/
+frontend/dist/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

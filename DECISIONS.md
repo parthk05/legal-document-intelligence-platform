@@ -1,0 +1,145 @@
+# DECISIONS.md: Decision log
+
+Every significant technical decision, why it was made, and what we gave up. Newest entries go at the bottom. Never delete an entry: if a decision changes, add a new one and mark the old one `Superseded by D-xxx`.
+
+**Template**
+
+```
+## D-xxx: Title
+- Date: YYYY-MM-DD · Status: Accepted | Superseded by D-yyy | Proposed
+- Decided by: user / Claude (recommended) / both
+- Context: what problem forced a choice
+- Decision: what we chose
+- Alternatives considered: and why not
+- Consequences: what this makes easy or hard; when to revisit
+```
+
+---
+
+## D-001: Local-first development, choose a cloud later
+- Date: 2026-12-20 · Status: Accepted · Decided by: user
+- Context: The source plan assumed one cloud (AWS Textract or Azure DI, managed KMS). The user is building solo and wants minimal cost while learning.
+- Decision: Run everything locally in Docker Compose (Postgres + pgvector, Redis, MinIO, workers, optional Ollama). Every external service sits behind an interface (`ObjectStore`, `OcrEngine`, `LLMClient`, `Embedder`) so the cloud swap is a config change plus an adapter.
+- Alternatives: AWS Mumbai (recommended at the time for Textract, KMS and Bedrock), Azure Central India, GCP Mumbai.
+- Consequences: Zero cloud bill during the build; no managed OCR, so OCR quality on poor scans depends on Tesseract. Cloud choice becomes open question 5 and must be settled before Phase 4 (per-tenant KMS, deployment).
+
+## D-002: Open-source models via our own OpenAI-compatible adapter
+- Date: 2026-12-20 · Status: Accepted · Decided by: user (provider strategy), Claude (adapter design)
+- Context: The source plan priced Claude Haiku/Sonnet. The user wants the lowest possible model cost using open models such as Qwen from Groq or similar providers.
+- Decision: A thin `LLMClient` over the official `openai` Python SDK with a per-provider `base_url`. Providers: **Groq** (primary: fast, cheap, batch API), **OpenRouter or DeepInfra** (fallback, wider catalogue), **Ollama** (local dev and offline tests; small Qwen models on CPU). Tasks map to tiers in `config/models.yaml` (`bulk`, `hard`, `local`, `embed`), never to model IDs in code. Every call is logged to `llm_calls`.
+- Alternatives: LiteLLM (more abstraction, hides provider-specific features like batch and reasoning settings); OpenRouter only (a middleman sees the data and adds a markup); Claude API (higher cost, the user's preference is open models).
+- Consequences: Cheap and swappable, and self-hosting for large clients becomes possible later. But: open models can be weaker on subtle legal reasoning, so the eval harness must drive model choice per task; Groq's catalogue rotates, so model IDs must be verified against the provider's current list in Phase 0 and re-checked; structured-output support varies by model (see D-014). Qwen3 models have a "thinking" mode that must be set explicitly per task (off for bulk extraction, optionally on for the challenger agent).
+
+## D-003: Celery + Redis for the pipeline; workers run in Docker
+- Date: 2026-12-20 · Status: Accepted · Decided by: user
+- Context: Need a job queue for the six-stage ingestion pipeline and the risk and review jobs.
+- Decision: Celery 5 with a Redis broker and result backend. Separate queues: `ingest`, `ocr`, `enrich`, `risk`, `review`, so OCR backlogs don't starve chat-adjacent work. Stage state lives in Postgres (`document_stages` table); tasks are idempotent and retry-safe.
+- Alternatives: Temporal (durable workflows, better for long human waits, much more infrastructure); Dramatiq/arq (lighter, smaller ecosystem).
+- Consequences: Celery does not officially support Windows (the user's OS), so workers always run in a Linux container; the API can run natively or in Docker. Long human-review waits are modelled as DB states, not as waiting tasks. Revisit Temporal if agent workflows get long and branchy.
+
+## D-004: React + Vite + TypeScript SPA for the frontend
+- Date: 2026-12-20 · Status: Accepted · Decided by: user
+- Decision: React + Vite + TS, TanStack Query (server state), React Router, Tailwind + shadcn/ui, react-pdf (PDF.js) for page rendering and evidence highlight overlays, `openapi-typescript` to generate API types from FastAPI's OpenAPI schema, pnpm.
+- Alternatives: Next.js (SSR not needed for a logged-in B2B tool); Streamlit (would be rewritten for the reviewer UI).
+- Consequences: Two languages in the repo. FastAPI serves the API only; the SPA is served by Vite in dev and as static files later.
+
+## D-005: BGE-M3 embeddings + bge-reranker-v2-m3, CPU by default
+- Date: 2026-12-20 · Status: Accepted · Decided by: user
+- Context: Pilot has Hindi and regional-language scans; the dev machine is CPU-only.
+- Decision: `BAAI/bge-m3` (1024-dim dense vectors, multilingual, 8k-token input) via `sentence-transformers`; `BAAI/bge-reranker-v2-m3` cross-encoder for reranking. Behind an `Embedder` / `Reranker` interface. Embedding runs in batched Celery tasks.
+- Alternatives: Qwen3-Embedding/Reranker (same family as the LLM, strong benchmarks); hosted embedding APIs (no local compute, but data leaves the machine).
+- Consequences: Slow on CPU, so (a) embed in background batches, (b) rerank depth is configurable (default top 30 → keep 8) to keep p95 chat under 10 s, (c) a hosted BGE-M3 endpoint can be switched on through config. Changing the embedding model later means re-embedding everything, so the model name and version are stored on each chunk.
+
+## D-006: pdfplumber + pypdfium2 instead of PyMuPDF
+- Date: 2026-12-20 · Status: Accepted · Decided by: user
+- Context: The source plan named PyMuPDF, which is AGPL-3.0 (or a paid commercial licence). AGPL's network clause is a problem for a closed SaaS.
+- Decision: `pdfplumber` (MIT) for text-layer words with bounding boxes; `pypdfium2` (Apache-2.0/BSD) for rendering page images (OCR input and the reviewer UI).
+- Alternatives: PyMuPDF + Artifex licence; Docling (MIT, heavier on CPU; kept as a Phase 1 experiment for tables and layout).
+- Consequences: Somewhat slower extraction, irrelevant at pilot scale. Licence check is now a standing rule in CLAUDE.md.
+
+## D-007: Tesseract OCR behind an `OcrEngine` interface
+- Date: 2026-12-20 · Status: Accepted · Decided by: Claude (follows from D-001 and the CPU-only machine)
+- Decision: Tesseract 5 (Apache-2.0) via `pytesseract.image_to_data` for word boxes and per-word confidence; language packs `eng+hin` first, regional packs (`mar`, `ben`, `tam`, ...) added as the pilot mix requires. Installed in the worker Docker image. Pages render at 300 DPI.
+- Alternatives: RapidOCR/PaddleOCR (often more accurate, heavier); managed OCR (conflicts with local-first).
+- Consequences: Word confidence feeds the confidence score directly. Weak-page fallback to a second engine is a Phase 1 experiment (see PLAN §7).
+
+## D-008: Built-in JWT auth now, OIDC/SSO in Phase 4
+- Date: 2026-12-20 · Status: Accepted · Decided by: user
+- Decision: `users` table, argon2 password hashes (`argon2-cffi`), short-lived access JWT (15 min) plus a refresh token; claims carry `tenant_id`, `user_id` and `role`. An `AuthProvider` interface lets Keycloak or a firm's identity provider plug in later.
+- Alternatives: Keycloak from day one (heavy on a CPU laptop).
+- Consequences: SSO and MFA, which larger firms require, are deferred to Phase 4 and must not be forgotten.
+
+## D-009: Keep the package name `legal_document_intelligence_platform`
+- Date: 2026-12-20 · Status: Accepted · Decided by: user
+- Consequences: Longer imports. Fine.
+
+## D-010: One Postgres for everything, hybrid search with RRF
+- Date: 2026-12-20 · Status: Accepted · Decided by: plan + Claude
+- Decision: PostgreSQL 17 with `pgvector` (HNSW index, cosine) for dense vectors and built-in full-text search for keywords. Two `tsvector` columns: `english` config (stemming) and `simple` config (works on Hindi and other tokens without stemming). Results fused with **Reciprocal Rank Fusion** (k = 60), then reranked.
+- Alternatives: a separate vector DB (Qdrant/Weaviate) or Elasticsearch/OpenSearch for BM25. One DB means one backup, one RLS model and joins between vectors and structured facts.
+- Consequences: Revisit past ~10M chunks. Postgres `ts_rank` is not true BM25; acceptable for now, and the eval decides whether a BM25 extension (e.g. ParadeDB `pg_search`) is worth it.
+
+## D-011: SQLAlchemy 2.0 + psycopg 3 + Alembic
+- Date: 2026-12-20 · Status: Accepted · Decided by: Claude (recommended)
+- Decision: SQLAlchemy 2.0 typed ORM (sync sessions in workers, async in the API), psycopg 3 driver, Alembic migrations, `pgvector` SQLAlchemy type.
+- Alternatives: SQLModel (thinner, less mature for complex models); raw SQL.
+- Consequences: RLS is set per transaction with `SET LOCAL app.tenant_id = ...` in a session hook.
+
+## D-012: S3 API for object storage (MinIO locally)
+- Date: 2026-12-20 · Status: Accepted · Decided by: Claude
+- Decision: `ObjectStore` interface implemented with `boto3` against MinIO. Key layout: `{tenant_id}/{matter_id}/{document_id}/original.ext`, `/pages/{n}.png`, `/derived/...`.
+- Consequences: Moving to S3, R2 or Azure Blob (through an S3 gateway) is a config change.
+
+## D-013: Convert DOCX to PDF with LibreOffice for page citations
+- Date: 2026-12-20 · Status: Accepted · Decided by: Claude
+- Context: DOCX files have no fixed pages, but citations need page numbers and page images.
+- Decision: Convert DOCX → PDF with headless LibreOffice in the worker container, then process it as a born-digital PDF. Keep the original DOCX.
+- Consequences: Page numbers follow LibreOffice's rendering and can differ slightly from Word's. Documented as a known limitation.
+
+## D-014: Structured LLM output = Pydantic validation + one repair retry
+- Date: 2026-12-20 · Status: Accepted · Decided by: Claude
+- Decision: Every extraction prompt declares a Pydantic output model. Request JSON-schema or JSON mode where the provider/model supports it; always validate with Pydantic; on failure, retry once with the validation error appended; then mark the item `extraction_failed` (which routes to a human, never silently dropped). Extraction calls get **no tools**.
+- Alternatives: `instructor` library (good, but another abstraction while learning); free-text parsing.
+- Consequences: Uniform, testable outputs. Needs a schema-support flag per model in `config/models.yaml`.
+
+## D-015: Own `llm_calls` table instead of an LLM-observability product (for now)
+- Date: 2026-12-20 · Status: Accepted · Decided by: Claude
+- Decision: Log provider, model, region, prompt template + version, prompt hash, full prompt (or a pointer to it), retrieved chunk IDs, output, tokens, latency and cost to Postgres. Meets the plan's reproducibility requirement.
+- Alternatives: Langfuse self-hosted (nice UI, needs ClickHouse and more containers).
+- Consequences: Revisit when we need dashboards (Phase 3).
+
+## D-016: Python tooling: uv, ruff, mypy, pytest, pre-commit
+- Date: 2026-12-20 · Status: Accepted · Decided by: Claude
+- Decision: `uv` (already in use) for env and deps; `ruff` for lint and format; `mypy --strict` on `src/`; `pytest` with markers `integration` and `eval`; `pre-commit` running ruff and mypy.
+
+## D-017: Git workflow: branch per phase, the user commits, pushes and merges
+- Date: 2026-12-20 · Status: Accepted · Decided by: user
+- Decision: Branches `phase/0-setup` … `phase/4-harden-prove`. Claude creates and switches branches and edits files, but **never commits, pushes or opens or merges PRs**. The user reviews, commits, raises the PR and approves it into `main`.
+- Consequences: Claude ends each session with a change summary and a suggested commit message.
+
+## D-018: Stay on Python 3.14 (fallback 3.13)
+- Date: 2026-12-20 · Status: Accepted · Decided by: Claude
+- Context: The project was initialised with 3.14. Some ML and native dependencies lag new Python releases.
+- Decision: Keep 3.14. If a required dependency (torch, sentence-transformers, Celery, pytesseract) has no 3.14 wheels, drop to 3.13 and log it here.
+
+## D-019: Playbooks and rule packs as versioned YAML in the repo
+- Date: 2026-12-20 · Status: Accepted · Decided by: plan
+- Decision: `playbooks/<doc_type>/<version>.yaml` with items (id, question, output schema, rule expression, severity, absence-sweep flag). Tenant overrides layer on top. Each finding stores the playbook ID and version. Rule expressions are evaluated by a small safe evaluator (no `eval`).
+
+## D-020: Recompute the cost model for open models
+- Date: 2026-12-20 · Status: Accepted · Decided by: Claude
+- Context: Section 7 of the source plan priced Claude Haiku/Sonnet and Textract; those figures no longer apply.
+- Decision: Phase 0 task: build `docs/cost_model.py` (or a notebook) that takes current provider prices (from the providers' pricing pages, date-stamped), token counts measured on dev documents and the human-review share, and outputs Lean/Base/Premium cost per document. The finding from the source plan still holds: **human review dominates cost**, so calibration matters more than model price.
+
+## D-021: Synthetic and public data only until client consent
+- Date: 2026-12-20 · Status: Accepted · Decided by: Claude (follows from security principles)
+- Context: Groq and most cheap hosts process outside India; law-firm documents are privileged.
+- Decision: Development uses public contracts (e.g. CUAD) and synthetic Indian contracts. Real client documents go to a hosted provider only after written consent and a check of the provider's retention and training terms; otherwise they run on local or self-hosted models.
+- Consequences: Feeds open question 3 in PLAN.md.
+
+## D-022: Lowest-cost development, and gpt-oss for the Groq tiers
+- Date: 2026-12-21 · Status: Accepted (updates the model choice in D-002) · Decided by: user (minimal cost), Claude (models)
+- Context: The user wants cost as low as possible. Groq's deprecations page lists `qwen/qwen3-32b` as shut down on 2026-07-17, with `openai/gpt-oss-120b` as the replacement.
+- Decision: `bulk` = `openai/gpt-oss-20b` ($0.17 in / $0.36 out per 1M tokens), `hard` = `openai/gpt-oss-120b` ($0.33 / $0.71). Prices from Groq's models page, 2026-12-21. Develop on Groq's free plan; unit tests use FakeLLM and never call a provider.
+- Alternatives: `qwen/qwen3.8-27b` ($0.80 / $4.00, preview only); Ollama alone (free, but slow on a CPU laptop with 15 GB RAM).
+- Consequences: The free plan is rate-limited and has no batch mode. Check the account's own limits page before planning bulk runs. D-021 (no real client documents) still applies.

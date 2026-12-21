@@ -1,0 +1,98 @@
+[project]
+name = "legal-document-intelligence-platform"
+version = "0.1.0"
+description = "Cited search, clause extraction and risk review over legal documents"
+readme = "README.md"
+authors = [
+    { name = "Parth Kumar", email = "parth.kumar@krtrimaiq.ai" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "alembic>=1.20.1",
+    "argon2-cffi>=25.1.0",
+    "boto3>=1.45.5",
+    "celery[redis]>=5.7.0",
+    "fastapi>=0.168.3",
+    "httpx>=0.29.0",
+    "openai>=3.74.1",
+    "pgvector>=0.5.1",
+    "psycopg[binary]>=3.3.10",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "pyjwt>=2.15.1",
+    "python-multipart>=0.0.37",
+    "pyyaml>=6.0.5",
+    "redis>=8.2.1",
+    "sqlalchemy>=2",
+    "structlog>=26.1.0",
+    "typer>=0.29.5",
+    "uvicorn[standard]>=0.58.0",
+]
+
+[project.scripts]
+legal-document-intelligence-platform = "legal_document_intelligence_platform:main"
+
+[build-system]
+requires = ["uv_build>=0.13.17,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy",
+    "pre-commit",
+    "pytest",
+    "pytest-asyncio",
+    "pytest-cov",
+    "ruff",
+    "types-PyYAML",
+]
+# Installed only where documents are processed (worker image), not by default.
+extraction = [
+    "pdfplumber>=0.11.11",
+    "pillow>=13.0.0",
+    "pypdfium2>=5.15.2",
+    "pytesseract>=0.3.13",
+]
+# Large download (torch). Not installed by a plain `uv sync`.
+ml = [
+    "sentence-transformers>=6.3.0",
+    "torch>=2.16.0",
+]
+
+[tool.uv]
+default-groups = ["dev"]
+
+# On Linux, PyPI's torch bundles several GB of CUDA libraries. We run on CPU.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+# E/F: errors, I: import order, UP: modern syntax, B: likely bugs,
+# SIM: simplifications, S: security checks
+select = ["E", "F", "I", "UP", "B", "SIM", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"] # pytest uses plain assert
+
+[tool.mypy]
+strict = true
+files = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
+# Plain `pytest` stays free, fast and offline. Opt in with `-m integration`.
+addopts = "--strict-markers -m 'not integration and not eval'"
+markers = [
+    "integration: needs docker compose services or a real LLM provider",
+    "eval: runs the evaluation harness",
+]
