@@ -17,3 +17,9 @@ COPY src ./src
 COPY config ./config
 COPY playbooks ./playbooks
 RUN uv sync --frozen --no-dev --group extraction --group ml
+
+# Devanagari (Hindi) font, so LibreOffice can render Hindi text into PDFs for the dev corpus
+# and tests. Added last on purpose: earlier layers (LibreOffice, torch) stay cached.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends fonts-noto-core \
+    && rm -rf /var/lib/apt/lists/*

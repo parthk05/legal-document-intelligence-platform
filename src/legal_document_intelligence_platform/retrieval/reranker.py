@@ -1,6 +1,5 @@
 """Re-scoring the best search hits by reading query and passage together (D-005)."""
 
-import math
 from collections.abc import Sequence
 from typing import Any, Protocol
 
@@ -18,14 +17,6 @@ class Reranker(Protocol):
         scores at least 0.3" means the same thing on every question.
         """
         ...
-
-
-def sigmoid(value: float) -> float:
-    """1 / (1 + e^-x), written so a huge positive or negative x cannot overflow."""
-    if value >= 0:
-        return 1.0 / (1.0 + math.exp(-value))
-    exp = math.exp(value)
-    return exp / (1.0 + exp)
 
 
 class BgeReranker:
@@ -50,13 +41,18 @@ class BgeReranker:
     def score(self, query: str, passages: Sequence[str]) -> list[float]:
         if not passages:
             return []
-        # The model outputs raw logits (any real number); the sigmoid maps them to 0..1.
-        logits = self._load().predict(
+        from torch.nn import Sigmoid
+
+        # The model's raw output is any real number. Asking for the sigmoid HERE, explicitly,
+        # gives scores between 0 and 1. (Applying a second sigmoid on top squeezed every
+        # score into 0.5 to 0.73; the real-model test caught it.)
+        scores = self._load().predict(
             [(query, passage) for passage in passages],
             batch_size=self._batch_size,
+            activation_fn=Sigmoid(),
             show_progress_bar=False,
         )
-        return [sigmoid(float(logit)) for logit in logits]
+        return [min(1.0, max(0.0, float(score))) for score in scores]
 
 
 class FakeReranker:

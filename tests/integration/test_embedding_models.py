@@ -68,3 +68,7 @@ def test_reranker_prefers_the_relevant_clause_and_scores_are_zero_to_one(
     print(f"scores {[round(s, 3) for s in scores]}")  # noqa: T201
     assert scores.index(max(scores)) == 1
     assert all(0.0 <= s <= 1.0 for s in scores)
+    # A scale check: the relevant clause is clearly high and irrelevant ones clearly low.
+    # (A double sigmoid once squeezed everything into 0.5 to 0.73, which this catches.)
+    assert scores[1] > 0.8
+    assert scores[0] < 0.2 and scores[2] < 0.2

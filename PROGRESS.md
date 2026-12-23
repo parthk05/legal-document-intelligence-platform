@@ -24,9 +24,9 @@ Legend: ✅ done · 🟡 in progress · ⬜ not started · ⛔ blocked
 | P0.4 | Docker Compose infrastructure | ✅ | api/worker service start deferred to P0.11 / P1.2 (no app code yet); MinIO replaced by RustFS (D-024) |
 | P0.5 | DB schema, migrations, RLS | ✅ | login lookup under RLS is an open point for P1.1 |
 | P0.6 | Object storage | ✅ | `put` takes bytes; streaming deferred to P1.2 if needed |
-| P0.7 | LLM adapter | 🟡 | code and 22 unit tests done; the live Groq smoke test waits for approval |
-| P0.8 | Embedder and reranker | 🟡 | interfaces, fakes and unit tests done; the real-model check (English/Hindi, CPU speed) is running in the worker container |
-| P0.9 | Dev corpus and eval harness skeleton | 🟡 | harness, metrics, toy suite and `eval` command done; dev corpus (CUAD sample, synthetic Indian contracts, scans, Hindi page) not started |
+| P0.7 | LLM adapter | ✅ | live Groq smoke test passed 2026-12-24 (approved); Ollama and OpenRouter paths untested live |
+| P0.8 | Embedder and reranker | ✅ | real models verified in the worker container. **Open issue: CPU embedding is slow (2.3 s per clause); decide a speed-up before Phase 1 ingestion** |
+| P0.9 | Dev corpus and eval harness skeleton | 🟡 | harness, metrics, toy suite and `eval` command done; dev corpus (CUAD sample, synthetic Indian contracts, scans, Hindi page) not started; the worker image now has a Devanagari font for it |
 | P0.10 | Cost model (open models) | ⬜ | |
 | P0.11 | Minimal API and frontend shells | ⬜ | |
 
@@ -45,6 +45,14 @@ Tracked here as each phase starts (step IDs as in `IMPLEMENTATION.md`).
 | Cost per document (Base) | from cost model | n/a | |
 
 ## Log
+
+### 2026-12-24: P0.7 and P0.8 closed; Hindi font added
+- **Live Groq smoke test (approved).** Four calls to `openai/gpt-oss-20b` on a made-up clause, about $0.00027 in total (free plan, so $0 billed). JSON mode: 316 tokens in, 43 out, 1163 ms. Schema mode: 262 in, 54 out, 527 ms. Both returned `notice_days = 30` and a verbatim quote. `supports_json_schema` is now true for `bulk` (n = 1 per mode; every answer is still validated and repaired). The first run made two calls whose logging failed because of a bug in my test fixture (the test firm was not committed); the second run's only failure was the precision issue below.
+- **Bug found by the live test:** `llm_calls.cost_usd` was `Numeric(12,6)`, which rounded a $0.00006398 call to $0.000064. Migration `0002_llm_cost_precision.py` widens it to 8 decimals; applied to `ldip`; `alembic check` clean; new test `test_call_costs_are_stored_without_rounding` needs no paid call.
+- **Real models (worker container, CPU).** BGE-M3: Hindi sentence vs its English paraphrase cosine 0.907, vs an unrelated sentence 0.454. Speed: 8 clauses of about 200 words in 18.7 s (2.3 s per clause). Reranker: first run showed scores of `[0.5, 0.714, 0.5]`, because the library already applies a sigmoid and my code applied a second one; fixed by requesting the activation explicitly. Now `[0.0, 0.917, 0.0]`, and the test asserts the scale. First-time model loading took about 7 to 10 minutes (downloads); later loads about 40 s.
+- Worker image: added `fonts-noto-core` (Noto Sans and Serif Devanagari), appended last so cached layers are reused. Verified with `fc-list :lang=hi`; Tesseract still lists `eng`, `hin`.
+- Verified: 93 unit tests, 41 integration tests (3 skipped: paid LLM tests without the switch, and the real-model test on a machine without torch), ruff, mypy.
+- Next: the dev corpus (P0.9 second half).
 
 ### 2026-12-24: Eval harness (P0.9, first half)
 - Added `eval/metrics.py`, `eval/dataset.py`, `eval/runner.py`, the `eval` command in `cli.py`, the toy suite in `tests/fixtures/eval/toy/` (10 questions, 8 labels, recorded stub answers with deliberate mistakes), `tests/unit/test_eval.py`; `core/text.py` gained `normalize_for_match` and `quote_in_text` (strict pass, then a loose pass that ignores spaces and hyphens; the future citation verifier reuses them); ruff setting for typer options.

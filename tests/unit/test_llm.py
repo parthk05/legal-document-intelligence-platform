@@ -172,8 +172,9 @@ def test_request_uses_the_tasks_model_cap_and_reasoning_effort() -> None:
     assert request["model"] == "openai/gpt-oss-20b"
     assert request["max_completion_tokens"] == 400
     assert request["extra_body"] == {"reasoning_effort": "low", "include_reasoning": False}
-    assert request["response_format"] == {"type": "json_object"}  # json_schema not proven yet
-    assert "JSON schema" in request["messages"][-1]["content"]  # schema is in the prompt
+    assert request["response_format"]["type"] == "json_schema"  # proven live for bulk (D-029)
+    assert request["response_format"]["json_schema"]["strict"] is False  # best effort
+    assert request["messages"] == MESSAGES  # so the schema is not repeated in the prompt
     assert result.parsed == SmokeExtraction(notice_days=30, quote="thirty (30) days")
     # 1000 input and 100 output tokens at $0.17 / $0.36 per million
     assert result.cost_usd == Decimal("0.000206")
@@ -190,19 +191,17 @@ def test_hard_tasks_use_the_bigger_model() -> None:
     assert sdk.requests[0]["max_completion_tokens"] == 3000
 
 
-def test_json_schema_mode_when_the_tier_supports_it() -> None:
+def test_json_mode_with_the_schema_in_the_prompt_when_the_tier_lacks_schema_support() -> None:
     models = load_models_config(CONFIG_DIR)
-    bulk = models.tiers["bulk"].model_copy(update={"supports_json_schema": True})
+    bulk = models.tiers["bulk"].model_copy(update={"supports_json_schema": False})
     models = models.model_copy(update={"tiers": {**models.tiers, "bulk": bulk}})
     sdk = FakeSdk(reply(GOOD))
     client, _ = make_client(sdk, models=models)
 
     client.complete("smoke_test", MESSAGES, SmokeExtraction, CONTEXT)
 
-    response_format = sdk.requests[0]["response_format"]
-    assert response_format["type"] == "json_schema"
-    assert response_format["json_schema"]["strict"] is False
-    assert sdk.requests[0]["messages"] == MESSAGES  # no schema text added to the prompt
+    assert sdk.requests[0]["response_format"] == {"type": "json_object"}
+    assert "JSON schema" in sdk.requests[0]["messages"][-1]["content"]  # schema goes in the prompt
 
 
 def test_json_inside_a_code_fence_is_accepted() -> None:

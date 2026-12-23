@@ -322,3 +322,24 @@ def test_migration_can_be_reversed_and_reapplied(database_names: tuple[str, str]
 
 def test_settings_point_at_the_app_role_not_the_owner() -> None:
     assert make_url(Settings().database_url.get_secret_value()).username == "ldip_app"
+
+
+def test_call_costs_are_stored_without_rounding(app_engine: Engine, firm_a: TenantData) -> None:
+    """A real call cost $0.00006398 and was once stored as $0.000064. No paid call needed."""
+    import decimal
+
+    from legal_document_intelligence_platform.llm.recorder import CallRecord, DbCallRecorder
+
+    recorder = DbCallRecorder(app_engine, firm_a.tenant_id)
+    cost = decimal.Decimal("0.00006398")
+    recorder.record(
+        CallRecord(
+            tenant_id=firm_a.tenant_id, matter_id=None, document_id=None, task="t", tier="bulk",
+            provider="groq", model="m", region=None, prompt="p", output="o", status="ok",
+            error=None, input_tokens=262, output_tokens=54, latency_ms=1, cost_usd=cost,
+        )
+    )  # fmt: skip
+    with tenant_session(app_engine, firm_a.tenant_id) as session:
+        stored = session.execute(text("select cost_usd from llm_calls")).scalar_one()
+    assert stored == cost
+    assert recorder.spent_today() == cost

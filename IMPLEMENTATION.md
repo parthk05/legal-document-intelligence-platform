@@ -83,13 +83,14 @@ Goal: a running skeleton with infra, schema, LLM adapter, config and eval harnes
   - Logs every call to `llm_calls` (with cost from `prices`).
 - `pkg/llm/fake.py`: `FakeLLM` returning scripted responses keyed by prompt template, for deterministic tests.
 - `pkg/llm/prompts/`: prompt templates as files with a version header; `render(name, **vars)`. Untrusted document text always goes inside clear delimiters (`<document>...</document>`) with an instruction that text inside is data.
-- **Done when:** unit tests (FakeLLM and a fake SDK client) cover validation, the repair retry, truncation, fallback and the cost guards (done, 22 tests); `ALLOW_PAID_LLM_CALLS=true uv run pytest -m integration -k groq_smoke` makes one real call per test to the bulk tier and gets a validated Pydantic object, logged to `llm_calls` (written, **not yet run: needs the user's approval**); an Ollama smoke test runs when `--profile local-llm` is up (Ollama is not installed; optional).
+- **Done when:** unit tests (FakeLLM and a fake SDK client) cover validation, the repair retry, truncation, fallback and the cost guards (done, 22 tests); `ALLOW_PAID_LLM_CALLS=true uv run pytest -m integration -k groq_smoke` makes one real call per test to the bulk tier and gets a validated Pydantic object, logged to `llm_calls` (run with approval on 2026-12-24 and passing); an Ollama smoke test runs when `--profile local-llm` is up (Ollama is not installed; optional).
 
 ### P0.8 Embedder and reranker interfaces
 - `pkg/enrich/embedder.py`: `Embedder` Protocol; `BgeM3Embedder` (sentence-transformers, `normalize_embeddings=True`, batch size from config, CPU); `FakeEmbedder` (deterministic hash vectors).
 - `pkg/retrieval/reranker.py`: `Reranker` Protocol; `BgeReranker` (CrossEncoder `BAAI/bge-reranker-v2-m3`); `FakeReranker`.
 - Model weights are cached in a Docker volume (`HF_HOME`).
-- **Done when:** integration test embeds 3 sentences (English + Hindi) and the Hindi/English paraphrase pair scores higher cosine similarity than an unrelated pair; time per batch is recorded in LEARNING.md.
+- **Done when:** integration test embeds 3 sentences (English + Hindi) and the Hindi/English paraphrase pair scores higher cosine similarity than an unrelated pair; time per batch is recorded in LEARNING.md. (Done in the worker container: 0.907 vs 0.454; 2.3 s per clause. The test runs only where `sentence-transformers` is installed; see PROGRESS.md for the command. Reranker scores are checked to lie on a 0 to 1 scale.)
+- **Before Phase 1 ingestion:** choose how to speed up CPU embedding (smaller multilingual model, quantised BGE-M3, or a hosted embedding service), by measuring options against the same Hindi/English check.
 
 ### P0.9 Dev corpus and eval harness skeleton
 - `data/` (gitignored): download a small public set (e.g. 20 CUAD contracts) plus 5 synthetic Indian contracts (lease, NDA, vendor agreement, employment, loan); include 2 scanned (print → scan or image-rendered) and 1 Hindi page.

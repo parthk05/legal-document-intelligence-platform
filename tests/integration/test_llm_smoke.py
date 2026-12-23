@@ -7,7 +7,6 @@ per-call limits from config/models.yaml still apply. Each test makes ONE call.
 """
 
 import uuid
-from collections.abc import Iterator
 from decimal import Decimal
 from pathlib import Path
 
@@ -40,12 +39,13 @@ pytestmark = [
 
 
 @pytest.fixture
-def tenant_id(owner_engine: Engine) -> Iterator[uuid.UUID]:
+def tenant_id(owner_engine: Engine) -> uuid.UUID:
+    """A firm that is COMMITTED before the test runs, so the app's own connection sees it."""
     with Session(owner_engine) as session, session.begin():
         tenant = Tenant(name="smoke", slug=f"smoke-{uuid.uuid4().hex[:8]}")
         session.add(tenant)
         session.flush()
-        yield tenant.id
+        return tenant.id
 
 
 def run_smoke(

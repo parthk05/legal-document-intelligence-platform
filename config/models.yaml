@@ -22,9 +22,10 @@ providers:
     region: local
     max_tokens_param: max_tokens
 
-# supports_json_schema stays false until a smoke test proves it (D-029).
+# supports_json_schema is true only where a live call proved it works (D-029): bulk, 2026-12-24.
 tiers:
-  bulk: { provider: groq, model: openai/gpt-oss-20b, supports_reasoning_effort: true }
+  bulk:
+    { provider: groq, model: openai/gpt-oss-20b, supports_reasoning_effort: true, supports_json_schema: true }
   hard: { provider: groq, model: openai/gpt-oss-120b, supports_reasoning_effort: true }
   # Candidate for the cheap jobs. NO task uses it yet: compare it with gpt-oss-20b on the
   # eval harness first. Free-tier Gemini content is used by Google to improve its products,

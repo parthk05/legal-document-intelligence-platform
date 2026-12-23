@@ -13,7 +13,6 @@ from legal_document_intelligence_platform.enrich.embedder import (
 from legal_document_intelligence_platform.retrieval.reranker import (
     BgeReranker,
     FakeReranker,
-    sigmoid,
 )
 
 NOTICE = "Either party may terminate this agreement by giving thirty days written notice."
@@ -49,12 +48,6 @@ def test_fake_reranker_ranks_the_matching_passage_first() -> None:
     assert all(0.0 <= s <= 1.0 for s in scores)
     assert reranker.score("anything", []) == []
     assert reranker.score("", [NOTICE]) == [0.0]
-
-
-def test_sigmoid_maps_any_logit_into_zero_to_one() -> None:
-    assert sigmoid(0.0) == 0.5
-    assert 0.0 < sigmoid(-5.0) < 0.01 and 0.99 < sigmoid(5.0) < 1.0
-    assert sigmoid(-1000.0) == 0.0 and sigmoid(1000.0) == 1.0  # no OverflowError
 
 
 def test_tokens_split_hindi_on_spaces_and_the_danda() -> None:

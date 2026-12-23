@@ -196,7 +196,7 @@ Each phase branch is reviewed, committed, pushed and merged to `main` **by the u
 | Provider catalogue or price changes (Groq models rotate) | Model IDs in config, fallback provider, pinned versions, regression suite, weekly cost tracking |
 | Confidentiality incident / data leaving India | Synthetic data in dev, client consent before hosted inference, local-model option, RLS, audit log |
 | Solo build takes too long | Strict phase gates, thin vertical slices, cut scope before cutting evaluation |
-| CPU-only machine makes embeddings and rerank slow | Batch embedding in workers, smaller rerank depth via config, optional hosted embeddings |
+| CPU-only machine makes embeddings and rerank slow (measured: BGE-M3 about 2.3 s per 200-word clause, so about 4 minutes for a 100-clause contract) | Measure faster options before Phase 1 (smaller multilingual model, quantised BGE-M3, hosted embeddings), batch in workers, smaller rerank depth via config |
 
 ## 10. Open questions
 

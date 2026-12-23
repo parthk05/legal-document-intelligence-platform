@@ -353,7 +353,8 @@ class LlmCall(IdMixin, TenantMixin, Base):
     input_tokens: Mapped[int | None] = mapped_column(Integer)
     output_tokens: Mapped[int | None] = mapped_column(Integer)
     latency_ms: Mapped[int | None] = mapped_column(Integer)
-    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    # 8 decimals: one small call costs about $0.00006, and 6 decimals rounded it by up to 1%.
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(14, 8))
 
 
 class AuditLog(IdMixin, TenantMixin, Base):
