@@ -1,0 +1,71 @@
+# Which model does which job. Code asks for a TASK; the task names a tier; the tier names a
+# model. To change the model for one job, change that task's `tier`. Catalogues change:
+# re-check ids and prices against the provider before relying on them.
+providers:
+  groq:
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    region: us
+    supports_batch: false # paid Developer plan only (D-022)
+  google: # Gemini through Google's OpenAI-compatible endpoint
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+    api_key_env: GOOGLE_API_KEY
+    region: us
+    max_tokens_param: max_tokens # not yet verified against the live endpoint
+  openrouter:
+    base_url: https://openrouter.ai/api/v1
+    api_key_env: OPENROUTER_API_KEY
+    region: varies
+  ollama:
+    base_url: http://localhost:11434/v1 # OLLAMA_BASE_URL overrides this
+    api_key_env: null
+    region: local
+    max_tokens_param: max_tokens
+
+# supports_json_schema is true only where a live call proved it works (D-029): bulk, 2026-12-24.
+tiers:
+  bulk:
+    { provider: groq, model: openai/gpt-oss-20b, supports_reasoning_effort: true, supports_json_schema: true }
+  hard: { provider: groq, model: openai/gpt-oss-120b, supports_reasoning_effort: true }
+  # Candidate for the cheap jobs. NO task uses it yet: compare it with gpt-oss-20b on the
+  # eval harness first. Free-tier Gemini content is used by Google to improve its products,
+  # so only synthetic or public documents may go to it until a PAID project is used.
+  gemini_lite: { provider: google, model: gemini-2.5-flash-lite }
+  local: { provider: ollama, model: "qwen3:4b" } # free, but Ollama is not installed yet
+  fallback: { provider: openrouter, model: openai/gpt-oss-20b } # id and price NOT verified
+
+# One entry per kind of job. max_output_tokens is a hard cap on spend per call: the
+# gpt-oss models "think" before answering and thinking tokens are counted as output.
+# reasoning_effort: low = cheapest and fastest, high = most careful and most output tokens.
+tasks:
+  smoke_test: { tier: bulk, max_output_tokens: 400, reasoning_effort: low } # connectivity check
+  question_router: { tier: bulk, max_output_tokens: 300, reasoning_effort: low }
+  structure_assist: { tier: bulk, max_output_tokens: 2000, reasoning_effort: low }
+  doc_metadata: { tier: bulk, max_output_tokens: 1000, reasoning_effort: low }
+  clause_classification: { tier: bulk, max_output_tokens: 1000, reasoning_effort: low }
+  summary: { tier: bulk, max_output_tokens: 2000, reasoning_effort: low }
+  playbook_extraction: { tier: bulk, max_output_tokens: 4000, reasoning_effort: medium }
+  absence_sweep: { tier: bulk, max_output_tokens: 3000, reasoning_effort: medium }
+  review_verifier: { tier: bulk, max_output_tokens: 3000, reasoning_effort: medium }
+  review_context: { tier: bulk, max_output_tokens: 2000, reasoning_effort: low }
+  chat_answer: { tier: hard, max_output_tokens: 3000, reasoning_effort: medium }
+  review_challenger: { tier: hard, max_output_tokens: 6000, reasoning_effort: high }
+  review_briefing: { tier: hard, max_output_tokens: 3000, reasoning_effort: medium }
+
+# Spending guards, checked before every hosted call.
+limits:
+  daily_budget_usd: 0.50
+  max_cost_per_call_usd: 0.02
+
+embedding: { model: BAAI/bge-m3, batch_size: 8, max_seq_length: 1024 } # runs on this machine: free
+reranker: { model: BAAI/bge-reranker-v2-m3, batch_size: 8, max_seq_length: 1024 } # runs on this machine: free
+
+# USD per 1M tokens (Groq models page, 2026-12-21).
+prices:
+  groq/openai/gpt-oss-20b: { input: 0.17, output: 0.36, as_of: 2026-12-21 }
+  groq/openai/gpt-oss-120b: { input: 0.33, output: 0.71, as_of: 2026-12-21 }
+  # Gemini 2.5 Flash-Lite, paid tier. From a summary of Google's pricing page, NOT verified.
+  # Free-tier calls really cost $0; this is what the cost guard assumes (the safe direction).
+  google/gemini-2.5-flash-lite: { input: 0.10, output: 0.40, as_of: 2026-12-24 }
+  # Placeholder: copies the Groq price until OpenRouter's is checked.
+  openrouter/openai/gpt-oss-20b: { input: 0.17, output: 0.36, as_of: 2026-12-21 }

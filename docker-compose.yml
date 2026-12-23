@@ -1,0 +1,94 @@
+# Local infrastructure. Ports bind to 127.0.0.1 only, and are off the defaults
+# because other projects on this machine use 5432, 8000 and 9000.
+# Passwords below are for local development only; override them in .env.
+name: ldip
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: ldip_owner # owns the tables; used for migrations
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ldip_owner_dev}
+      POSTGRES_DB: ldip
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-ldip_app_dev}
+    ports: ["127.0.0.1:${POSTGRES_PORT:-5433}:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ldip_owner -d ldip"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7
+    ports: ["127.0.0.1:${REDIS_PORT:-6379}:6379"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # S3-compatible object storage (D-024). MinIO's community edition is discontinued.
+  s3:
+    image: rustfs/rustfs:latest
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY:-ldipdev}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:-ldipdev-secret}
+    ports:
+      - "127.0.0.1:${S3_PORT:-9100}:9000"
+      - "127.0.0.1:${S3_CONSOLE_PORT:-9101}:9001"
+    volumes: [s3data:/data]
+    healthcheck:
+      # Any HTTP answer (even 403) means the server is up; curl -f is deliberately absent.
+      test: ["CMD-SHELL", "curl -s -o /dev/null http://localhost:9000/ || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    profiles: [app]
+    build: { context: ., dockerfile: docker/api.Dockerfile }
+    environment: &app-env
+      DATABASE_URL: postgresql+psycopg://ldip_app:${APP_DB_PASSWORD:-ldip_app_dev}@postgres:5432/ldip
+      REDIS_URL: redis://redis:6379/0
+      S3_ENDPOINT_URL: http://s3:9000
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-ldipdev}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-ldipdev-secret}
+      JWT_SECRET: ${JWT_SECRET:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OLLAMA_BASE_URL: http://ollama:11434/v1
+    ports: ["127.0.0.1:${API_PORT:-8010}:8000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    # The api module arrives in P0.11; until then this exits immediately.
+    command: uvicorn legal_document_intelligence_platform.api.main:app --host 0.0.0.0 --port 8000
+
+  worker:
+    profiles: [app]
+    build: { context: ., dockerfile: docker/worker.Dockerfile }
+    environment: *app-env
+    volumes:
+      - hfcache:/root/.cache/huggingface # downloaded model weights
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    # The Celery app arrives in P1.2; until then this exits immediately.
+    command: celery -A legal_document_intelligence_platform.workers.celery_app worker --loglevel=info
+
+  ollama:
+    profiles: [local-llm]
+    image: ollama/ollama
+    ports: ["127.0.0.1:11434:11434"]
+    volumes: [ollama:/root/.ollama]
+
+volumes:
+  pgdata:
+  redisdata:
+  s3data:
+  hfcache:
+  ollama:

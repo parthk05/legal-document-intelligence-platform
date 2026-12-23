@@ -1,0 +1,10 @@
+{"id": "q1", "question": "How long is the lease term?", "expected_answer": "eleven (11) months", "doc": "lease_toy", "page": 1}
+{"id": "q2", "question": "What is the monthly rent?", "expected_answer": "Rs. 25,000", "doc": "lease_toy", "page": 1}
+{"id": "q3", "question": "How much notice is needed to terminate the lease?", "expected_answer": "thirty (30) days", "doc": "lease_toy", "page": 2}
+{"id": "q4", "question": "What is the security deposit?", "expected_answer": "Rs. 75,000", "doc": "lease_toy", "page": 2}
+{"id": "q5", "question": "Which courts have jurisdiction over the lease?", "expected_answer": "Mumbai", "doc": "lease_toy", "page": 2}
+{"id": "q6", "question": "How long do the NDA confidentiality obligations last?", "expected_answer": "five (5) years", "doc": "nda_toy", "page": 1}
+{"id": "q7", "question": "Where is NDA arbitration seated?", "expected_answer": "Delhi", "doc": "nda_toy", "page": 2}
+{"id": "q8", "question": "What is the penalty for late rent payment?", "expected_answer": null, "doc": "lease_toy", "page": null}
+{"id": "q9", "question": "Is there a non-compete clause in the NDA?", "expected_answer": null, "doc": "nda_toy", "page": null}
+{"id": "q10", "question": "Who is the guarantor of the lease?", "expected_answer": null, "doc": "lease_toy", "page": null}

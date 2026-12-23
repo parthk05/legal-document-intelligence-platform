@@ -1,0 +1,8 @@
+{"doc": "lease_toy", "item": "termination_notice", "present": true, "value": "30", "severity": "high"}
+{"doc": "lease_toy", "item": "security_deposit", "present": true, "value": "75000", "severity": "medium"}
+{"doc": "lease_toy", "item": "auto_renewal", "present": false, "value": null, "severity": "medium"}
+{"doc": "lease_toy", "item": "liability_cap", "present": false, "value": null, "severity": "high"}
+{"doc": "lease_toy", "item": "governing_law", "present": true, "value": "India", "severity": "low"}
+{"doc": "nda_toy", "item": "uncapped_indemnity", "present": true, "value": "true", "severity": "critical"}
+{"doc": "nda_toy", "item": "confidentiality_term", "present": true, "value": "5", "severity": "medium"}
+{"doc": "nda_toy", "item": "non_compete", "present": false, "value": null, "severity": "high"}
