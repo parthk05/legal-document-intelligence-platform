@@ -24,7 +24,7 @@ Turn a law firm's document archive into a **searchable, citable knowledge base**
 | Recall on high-severity clause types (lawyer-labelled set) | ≥ 90% |
 | Findings resolved without a human | 60–75% |
 | Chat answer latency, p95 | < 10 s |
-| Cost per document | within the recomputed open-model cost model (Phase 0 task) |
+| Cost per document | within the recomputed open-model cost model (done in Phase 0: Base about INR 113 for 30 pages, mostly human review) |
 
 ## 2. Key changes from the source plan
 
@@ -173,7 +173,7 @@ Playbook-driven pipeline over structured extractions, separate from chat.
 
 ## 8. Phases, branches and gates
 
-Built by one developer (the user) with Claude. The source plan assumed 26 weeks with 3–4 engineers; expect longer solo. Re-estimate at the end of Phase 0.
+Built by one developer (the user) with Claude. The source plan assumed 26 weeks with 3–4 engineers; expect longer solo. Re-estimated at the end of Phase 0 (below).
 
 | Phase | Branch | Scope | Gate to pass |
 |---|---|---|---|
@@ -184,6 +184,18 @@ Built by one developer (the user) with Claude. The source plan assumed 26 weeks 
 | 4. Harden and prove | `phase/4-harden-prove` | Cloud choice + deploy, OIDC/SSO, per-tenant keys, audit export, deletion, pen-test prep, design-partner pilots, time-saved study | Measured hours saved; 3 design partners willing to pay |
 
 Each phase branch is reviewed, committed, pushed and merged to `main` **by the user** (see CLAUDE.md §2).
+
+**Re-estimate after Phase 0 (2026-12-24, solo with Claude; a guess, not a measurement).**
+
+| Phase | Weeks | Biggest uncertainty |
+|---|---|---|
+| 1. Ingest and chat | 7 to 9 | CPU embedding speed (2.3 s per clause) forces a decision first (P1.0 in IMPLEMENTATION.md: measure a smaller or quantised model, or hosted embeddings); Hindi and scanned-page quality; page classification must detect unreadable text layers (`(cid:N)` in Hindi PDFs) |
+| 2. Extraction and risk | 6 to 7 | Writing playbooks and gold labels for Indian contract types; needs lawyer time |
+| 3. Review and confidence | 5 to 6 | Calibration needs enough labelled verdicts |
+| 4. Harden and prove | 6 to 8 | Cloud choice, SSO, pilots depend on outside parties |
+| **Total** | **24 to 30** | |
+
+Cost model (PROGRESS.md, 2026-12-24): about INR 113 per 30-page document in the Base scenario, of which model calls are about INR 6 and the human reviewer about INR 107. Model prices are not the risk (4x prices add under INR 20); reviewer time is, so Phase 3 routing quality sets the margin. The model's assumptions (thinking tokens, findings per document, minutes per finding) must be replaced with measurements in Phases 1 and 2.
 
 ## 9. Risks
 

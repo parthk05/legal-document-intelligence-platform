@@ -87,6 +87,8 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 [tool.ruff.lint.per-file-ignores]
 # pytest uses plain assert; test fixtures use fake passwords and build SQL from constants
 "tests/**" = ["S101", "S106", "S608"]
+# one-off dev scripts: seeded (non-crypto) randomness, fixed soffice call, asserts for type narrowing
+"scripts/**" = ["S101", "S311", "S603", "S607"]
 
 [tool.mypy]
 strict = true

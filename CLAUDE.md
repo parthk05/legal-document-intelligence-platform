@@ -30,7 +30,7 @@ A legal document intelligence platform for Indian small and mid-sized law firms.
 | LLMs | Open models (gpt-oss, Qwen etc.) through our own `LLMClient` adapter over the `openai` SDK: Groq primary, OpenRouter/DeepInfra fallback, Ollama for local dev |
 | Embeddings / rerank | `BAAI/bge-m3` (1024-dim, multilingual) + `BAAI/bge-reranker-v2-m3`, CPU by default |
 | Auth | Built-in: argon2 hashes + short-lived JWT carrying tenant and role; OIDC/SSO in Phase 4 |
-| Frontend | React + Vite + TypeScript SPA, TanStack Query, React Router, Tailwind + shadcn/ui, react-pdf (PDF.js) for evidence highlighting, pnpm |
+| Frontend | React + Vite + TypeScript 5.9 SPA (pinned, D-034), TanStack Query, React Router, Tailwind + shadcn/ui, react-pdf (PDF.js) for evidence highlighting, pnpm |
 | Local infra | Docker Compose: postgres (pgvector), redis, s3 (RustFS), api, worker, optional ollama |
 
 Python package name stays `legal_document_intelligence_platform` (decision D-009).
@@ -56,6 +56,7 @@ src/legal_document_intelligence_platform/
   workers/     Celery app and task definitions
   eval/        evaluation harness and metrics
 alembic/       migrations
+scripts/       dev scripts: corpus download and generation, cost model (not shipped)
 config/        models.yaml, thresholds.yaml, settings examples
 playbooks/     YAML playbooks per document type (versioned)
 frontend/      React + Vite app
@@ -65,7 +66,7 @@ docker/        Dockerfiles and compose overrides
 
 ## Commands
 
-Fill these in as they come into existence (Phase 0 creates most of them).
+All of these exist as of the end of Phase 0. Use `127.0.0.1`, not `localhost`, for local services on Windows (IPv6 fallback adds about 2 s).
 
 ```bash
 uv sync                                   # install runtime + dev deps
@@ -83,8 +84,13 @@ docker compose down                       # stop (data kept); add -v to ERASE lo
 uv run alembic upgrade head               # migrate (runs as the owner role)
 uv run alembic revision --autogenerate -m "..."   # new migration: then review it by hand
 uv run alembic check                      # do the models match the migrations?
-uv run fastapi dev src/legal_document_intelligence_platform/api/main.py
-cd frontend && pnpm install && pnpm dev
+uv run uvicorn legal_document_intelligence_platform.api.main:app --reload --port 8010   # API (D-034)
+cd frontend && pnpm install && pnpm dev   # SPA on http://localhost:5173 (needs the API running)
+cd frontend && pnpm gen:api               # regenerate TypeScript API types (API must be running)
+cd frontend && pnpm build && pnpm lint
+uv run python scripts/fetch_dev_corpus.py # CUAD sample into data/corpus/ (free, 106 MB download once)
+docker compose --profile app run --rm --no-deps -v ./scripts:/scripts -v ./data:/data worker python /scripts/make_synthetic_corpus.py /data/corpus/synthetic   # synthetic contracts, scans, Hindi, DOCX
+uv run python scripts/cost_model.py       # cost per document: Lean / Base / Premium
 ```
 
 ## Working rules for Claude

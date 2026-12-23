@@ -8,7 +8,7 @@ Legend: ✅ done · 🟡 in progress · ⬜ not started · ⛔ blocked
 
 | Phase | Branch | Status | Gate result |
 |---|---|---|---|
-| 0. Setup | `phase/0-setup` | 🟡 in progress | n/a |
+| 0. Setup | `phase/0-setup` | ✅ built, awaiting your review, commit and merge | gate passed 2026-12-24 (see below) |
 | 1. Ingest and chat | `phase/1-ingest-chat` | ⬜ | n/a |
 | 2. Extraction and risk | `phase/2-extraction-risk` | ⬜ | n/a |
 | 3. Review and confidence | `phase/3-review-confidence` | ⬜ | n/a |
@@ -26,9 +26,21 @@ Legend: ✅ done · 🟡 in progress · ⬜ not started · ⛔ blocked
 | P0.6 | Object storage | ✅ | `put` takes bytes; streaming deferred to P1.2 if needed |
 | P0.7 | LLM adapter | ✅ | live Groq smoke test passed 2026-12-24 (approved); Ollama and OpenRouter paths untested live |
 | P0.8 | Embedder and reranker | ✅ | real models verified in the worker container. **Open issue: CPU embedding is slow (2.3 s per clause); decide a speed-up before Phase 1 ingestion** |
-| P0.9 | Dev corpus and eval harness skeleton | 🟡 | harness, metrics, toy suite and `eval` command done; dev corpus (CUAD sample, synthetic Indian contracts, scans, Hindi page) not started; the worker image now has a Devanagari font for it |
-| P0.10 | Cost model (open models) | ⬜ | |
-| P0.11 | Minimal API and frontend shells | ⬜ | |
+| P0.9 | Dev corpus and eval harness skeleton | ✅ | harness and toy suite; dev corpus in `data/corpus/` (20 CUAD, 5 synthetic, 2 scans, 1 Hindi, 1 DOCX). Hindi text layer is unreadable by pdfplumber (D-033) |
+| P0.10 | Cost model (open models) | ✅ | `scripts/cost_model.py`; result in the log. Human review is over 90% of cost per document |
+| P0.11 | Minimal API and frontend shells | ✅ | `/health` checks Postgres, Redis, S3; React health page verified in a browser; API also verified as a compose service |
+
+### Phase 0 gate (2026-12-24)
+
+| Gate item | Result |
+|---|---|
+| `docker compose up` works | ✅ postgres, redis, s3 healthy; `api` service also starts and answers `/health` |
+| Migrations apply | ✅ revisions 0001, 0002; `alembic check` clean |
+| RLS test passes | ✅ in `tests/integration/test_database.py` |
+| FakeLLM and Groq smoke tests pass | ✅ (Groq run approved and done 2026-12-24) |
+| Eval harness runs on the toy set | ✅ |
+| Cost model produced | ✅ numbers below |
+| Phase 1+ re-estimated in PLAN.md | ✅ PLAN.md section 8 |
 
 ## Phase 1–4 steps
 Tracked here as each phase starts (step IDs as in `IMPLEMENTATION.md`).
@@ -46,6 +58,27 @@ Tracked here as each phase starts (step IDs as in `IMPLEMENTATION.md`).
 
 ## Log
 
+### 2026-12-24: P0.10 and P0.11 done; Phase 0 complete
+- **Cost model** (`scripts/cost_model.py`, prices read from `config/models.yaml`, Groq gpt-oss prices dated 2026-12-21). Assumptions, all to be replaced by measurements: 30-page document; INR 88 per USD; reviewer INR 1,000 per hour reading a finding for 4 minutes; hidden "thinking" is 1.5x / 3x / 6x the visible answer at low / medium / high effort (only `low` on a tiny clause has been measured). Per 30-page document:
+
+  | Scenario | LLM USD | LLM INR | Human INR | Total INR |
+  |---|---|---|---|---|
+  | Lean | 0.047 | 4.11 | 40.00 | 44.11 |
+  | Base | 0.069 | 6.10 | 106.67 | 112.77 |
+  | Premium | 0.134 | 11.79 | 233.33 | 245.12 |
+
+  Base total by pages (price x1 / x2 / x4): 10 pages 112 / 118 / 129; 100 pages 115 / 123 / 140; 300 pages 121 / 136 / 166. Human share of findings read (Base): 5% INR 32; 20% INR 113; 60% INR 327. Local CPU: about 2.3 minutes of embedding per 30-page document. **Reading:** model cost is a rounding error (even at 4x prices); the person reading findings is the cost, so the confidence and routing work in Phase 3 is where money is saved.
+- **API** (`api/main.py`, `api/health.py`, `storage/s3.py: ping`): `/health` returns per-service status and latency (200 ok, 503 degraded, errors never leaked); request-id middleware (a caller's id is kept only if it looks safe); JSON error handler that returns only the request id; CORS for the Vite dev server; startup creates the storage bucket. Tests: `tests/unit/test_api.py` (6), `tests/integration/test_api_health.py`.
+- **Frontend** (`frontend/`): Vite 8 + React 19 + TypeScript 5.9, Tailwind 4, shadcn/ui (button, card, badge), React Router, TanStack Query, `pnpm gen:api` (generates `src/api/schema.d.ts` from the running API). Health page at `/health`, refreshing every 10 s; verified in a browser against the live API (database, Redis, storage all ok).
+- **Findings along the way:** (1) `localhost` on this Windows machine tries IPv6 first, adding about 2 s per connection to Redis and S3; defaults, `.env.example` and the local `.env` now use `127.0.0.1` (health went from about 2000 ms to 10 to 20 ms per service). (2) `fastapi dev` needs `fastapi[standard]`, which we do not install; use uvicorn. (3) Port 8000 on this machine is used by an unrelated program, so the API dev port is 8010 (same as the compose host port). (4) `openapi-typescript` needs the TypeScript 5 API, so the frontend is pinned to TypeScript 5.9 instead of the template's 7. (5) corepack failed on a signature-key error, so pnpm 12 was installed with `npm install -g pnpm`.
+- Verified: 99 unit tests, 42 integration tests (3 skipped: paid LLM tests and the real-model test), ruff, mypy, `alembic check`, `eval`, `pnpm build`, `pnpm lint` (two harmless fast-refresh warnings in generated shadcn files). Servers I started were stopped afterwards. No paid calls.
+- Next: you review, commit and merge `phase/0-setup`; then Phase 1 on `phase/1-ingest-chat`, starting with the open decision on CPU embedding speed (measure options before building ingestion).
+
+### 2026-12-24: Dev corpus (P0.9 closed)
+- Added `scripts/fetch_dev_corpus.py`, `scripts/make_synthetic_corpus.py`, a ruff per-file ignore for `scripts/` in `pyproject.toml`, D-033. Corpus (gitignored, `data/corpus/`): 20 CUAD PDFs with `SOURCES.tsv` and licence note; 5 synthetic contracts with `.truth.json` planted facts, `nda_scanned.pdf` and `lease_scanned.pdf` (image only), `rent_hindi.pdf`, `vendor.docx`.
+- Verified in the worker container: digital PDFs have a text layer (794 to 925 characters); scans have none; Tesseract `eng` reads the scanned NDA correctly (found "perpetuity"); Tesseract `hin` reads the Hindi page (it dropped the digit "1" in one date). **Finding:** pdfplumber extracts the Hindi PDF's text layer as `(cid:N)` junk.
+- Verified: 93 unit tests pass, ruff and mypy clean. No paid calls; one free 106 MB download.
+- Next: P0.10 (cost model), then P0.11 (API and frontend shells), then the Phase 0 gate.
 ### 2026-12-24: P0.7 and P0.8 closed; Hindi font added
 - **Live Groq smoke test (approved).** Four calls to `openai/gpt-oss-20b` on a made-up clause, about $0.00027 in total (free plan, so $0 billed). JSON mode: 316 tokens in, 43 out, 1163 ms. Schema mode: 262 in, 54 out, 527 ms. Both returned `notice_days = 30` and a verbatim quote. `supports_json_schema` is now true for `bulk` (n = 1 per mode; every answer is still validated and repaired). The first run made two calls whose logging failed because of a bug in my test fixture (the test firm was not committed); the second run's only failure was the precision issue below.
 - **Bug found by the live test:** `llm_calls.cost_usd` was `Numeric(12,6)`, which rounded a $0.00006398 call to $0.000064. Migration `0002_llm_cost_precision.py` widens it to 8 decimals; applied to `ldip`; `alembic check` clean; new test `test_call_costs_are_stored_without_rounding` needs no paid call.

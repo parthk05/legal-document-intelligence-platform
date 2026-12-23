@@ -25,14 +25,14 @@ class Settings(BaseSettings):
 
     # SecretStr hides the value in logs and tracebacks. URLs can contain passwords.
     database_url: SecretStr = SecretStr(
-        "postgresql+psycopg://ldip_app:ldip_app_dev@localhost:5433/ldip"
+        "postgresql+psycopg://ldip_app:ldip_app_dev@127.0.0.1:5433/ldip"
     )
     # Migrations connect as the table owner (the app role cannot create tables).
     migration_database_url: SecretStr = SecretStr(
-        "postgresql+psycopg://ldip_owner:ldip_owner_dev@localhost:5433/ldip"
+        "postgresql+psycopg://ldip_owner:ldip_owner_dev@127.0.0.1:5433/ldip"
     )
-    redis_url: SecretStr = SecretStr("redis://localhost:6379/0")
-    s3_endpoint_url: str = "http://localhost:9100"
+    redis_url: SecretStr = SecretStr("redis://127.0.0.1:6379/0")
+    s3_endpoint_url: str = "http://127.0.0.1:9100"
     s3_access_key: SecretStr | None = SecretStr("ldipdev")
     s3_secret_key: SecretStr | None = SecretStr("ldipdev-secret")
     # Address put into download links, when browsers reach storage differently than the

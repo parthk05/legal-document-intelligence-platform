@@ -60,6 +60,10 @@ class S3ObjectStore:
             signing_client=signing,
         )
 
+    def ping(self) -> None:
+        """Raise if the bucket cannot be reached. Used by the health check."""
+        self._client.head_bucket(Bucket=self._bucket)
+
     def ensure_bucket(self) -> None:
         """Create the bucket if it is missing. Safe to call on every start."""
         try:

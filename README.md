@@ -1,6 +1,6 @@
 # Legal Document Intelligence Platform
 
-Cited search, clause extraction and risk review over legal documents, for Indian small and mid-sized law firms. Early build: tooling, package skeleton and configuration exist; no document features yet. See `PROGRESS.md`.
+Cited search, clause extraction and risk review over legal documents, for Indian small and mid-sized law firms. Early build: Phase 0 (infrastructure, database with row-level security, LLM adapter, evaluation harness, dev corpus, cost model, API and frontend health shells) is complete; document features start in Phase 1. See `PROGRESS.md`.
 
 ## Set up
 
