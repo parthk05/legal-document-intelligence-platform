@@ -86,7 +86,7 @@ Every significant technical decision, why it was made, and what we gave up. Newe
 - Consequences: RLS is set per transaction with `SET LOCAL app.tenant_id = ...` in a session hook.
 
 ## D-012: S3 API for object storage (MinIO locally)
-- Date: 2026-12-20 · Status: Accepted · Decided by: Claude
+- Date: 2026-12-20 · Status: Accepted; the MinIO part is superseded by D-024 (the S3 API decision stands) · Decided by: Claude
 - Decision: `ObjectStore` interface implemented with `boto3` against MinIO. Key layout: `{tenant_id}/{matter_id}/{document_id}/original.ext`, `/pages/{n}.png`, `/derived/...`.
 - Consequences: Moving to S3, R2 or Azure Blob (through an S3 gateway) is a config change.
 
@@ -150,3 +150,28 @@ Every significant technical decision, why it was made, and what we gave up. Newe
 - Decision: Secrets and per-machine values come from environment variables or `.env` (`Settings`, secrets as `SecretStr`). Models, prices and thresholds come from `config/*.yaml`, loaded into Pydantic models that reject unknown keys, unknown providers, missing tiers or severities, and hosted models without a price. `supports_json_schema` is set per tier (model), not per provider, following D-014, and starts `false`.
 - Alternatives: Plain dictionaries (typos fail late or silently); everything in environment variables (no history, awkward for nested tables).
 - Consequences: A new config key needs a matching model field.
+
+## D-024: RustFS instead of MinIO for local object storage
+- Date: 2026-12-23 · Status: Accepted (replaces the MinIO choice in D-012) · Decided by: Claude (recommended)
+- Context: MinIO's community edition is discontinued: Docker Hub no longer serves `minio/minio`, the quay.io image is stuck on a 2025 release, and the upstream repository is archived. It is also AGPL, which CLAUDE.md says to avoid in the shipped backend.
+- Decision: `rustfs/rustfs` (Apache-2.0, S3-compatible, one container) in Docker Compose. Our code uses only the S3 API through boto3 behind `ObjectStore`, so nothing else depends on it. Production uses a cloud S3-compatible service (Phase 4).
+- Alternatives: SeaweedFS (Apache-2.0, more mature, more moving parts to configure); Garage (AGPL); an unofficial MinIO rebuild (unmaintained AGPL code).
+- Consequences: RustFS is young; if it misbehaves, switch the compose image (SeaweedFS is the fallback). Only basic operations are verified so far (put, get, presigned URL, delete). Revisit when `ObjectStore` is built in P0.6.
+
+## D-025: Host ports and role setup for local infra
+- Date: 2026-12-23 · Status: Accepted · Decided by: Claude
+- Context: This machine already uses ports 5432, 8000, 9000 and 9001 for other projects.
+- Decision: Compose publishes Postgres on 5433, S3 on 9100/9101 and the API on 8010 (Redis stays on 6379), always bound to 127.0.0.1 and overridable in `.env`. Postgres runs with an owner role (`ldip_owner`, used for migrations) and a separate `ldip_app` role without superuser or BYPASSRLS, created by `docker/postgres/init.sh`, so row-level security applies to the app. Compose supplies dev-only default passwords.
+- Consequences: Init scripts run only when the data volume is first created, so changing a password later needs `docker compose down -v` (erases local data).
+
+## D-026: Tenant isolation: forced RLS, a tenant function, and composite foreign keys
+- Date: 2026-12-24 · Status: Accepted · Decided by: Claude (recommended)
+- Context: Principle 6 requires isolation that survives a forgotten `WHERE tenant_id = ...`. Row-level security alone leaves two gaps: foreign-key checks ignore it, and an unset or stale tenant setting must not mean "all rows".
+- Decision: (1) every table has `ENABLE` and `FORCE ROW LEVEL SECURITY` and one `tenant_isolation` policy; (2) the policy calls `app_tenant_id()`, which maps an unset or empty setting to NULL, so nothing matches; (3) the setting is applied per transaction with `set_config(..., true)` in `tenant_session`; (4) foreign keys between firm-owned tables include `tenant_id` (and `matter_id` for document children), so the database refuses a reference into another firm or matter; (5) the app connects as `ldip_app`, with INSERT and SELECT only on `audit_log` and `llm_calls`; (6) a unit test fails if a table with `tenant_id` is not in the migration's RLS list, and an integration test checks the policy state in Postgres.
+- Alternatives: schema or database per tenant (heavy to migrate and to query across); filters in application code only (one missed filter leaks); one policy per command (more to get wrong).
+- Consequences: Superusers always bypass RLS, so the app must never connect as one. Login must locate a user before the tenant is known, which needs a `SECURITY DEFINER` function or login by firm slug (decide in P1.1). `llm_calls` and `audit_log` carry `matter_id` and `user_id` without foreign keys so they outlive deletions; matter deletion (P4.4) must remove `llm_calls` rows by `matter_id`, because they contain prompts with document text.
+
+## D-027: Postgres-generated search vectors; text-with-CHECK enums; UUIDv7 keys
+- Date: 2026-12-24 · Status: Accepted · Decided by: Claude
+- Decision: `chunks.tsv_en` and `tsv_simple` are `GENERATED ALWAYS ... STORED` from `header_text || ' ' || text`, so they cannot go stale and no code has to fill them (the header is searchable on purpose). Enumerations are text columns with CHECK constraints, since native Postgres enums are awkward to change. Primary keys are UUIDv7 from Python 3.14's `uuid.uuid7` (time-ordered, which suits B-tree indexes).
+- Consequences: Changing the text-search configuration means a migration that rewrites the table. Embeddings are still written by the enrich stage.

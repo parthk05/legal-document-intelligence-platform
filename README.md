@@ -13,6 +13,11 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy src
 uv run legal-document-intelligence-platform config-check   # validate settings and config/*.yaml
 uv run pre-commit install    # optional: run the checks on every commit
+
+docker compose up -d postgres redis s3   # local database, queue and file storage
+uv run alembic upgrade head              # create the tables
+uv run pytest -m integration             # tests that need those services
+docker compose down                      # stop them (data is kept)
 ```
 
 ## Docs

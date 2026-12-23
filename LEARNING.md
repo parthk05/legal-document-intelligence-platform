@@ -102,3 +102,28 @@ Open-weight models (Qwen, Llama, gpt-oss, ...) can be run by anyone. Hosted prov
 - **Concept: structured logging.** Each log line is JSON with fields such as `tenant_id` and `document_id`, so you can filter every line for one document. The ids are cleared between requests so one firm's id never appears on another's log lines.
 - **Where to look:** `core/config.py`, `core/logging.py`, `config/`, `tests/unit/test_config.py`.
 - **Try it:** break a key in `config/models.yaml`, run `config-check`, read the error, then undo.
+
+### 2026-12-23 · Phase 0 · P0.4: Docker Compose infrastructure
+- **What changed:** one command now starts a database, a queue and file storage on your machine, and two Docker images describe where the app and the document-processing worker run.
+- **Concept: containers and volumes.** A container is a disposable program with its own filesystem; a *volume* is the part that survives. `docker compose down` keeps volumes, `down -v` erases them. Your database lives in a volume.
+- **Concept: health checks.** "Started" is not "ready". Postgres takes seconds to accept connections, so each service reports `healthy` only when a real check passes, and dependent services wait for it.
+- **Lesson: dependencies die.** MinIO, the storage server the plan relied on, was discontinued and its repository archived. We swapped it in a few lines because the code only speaks the standard S3 protocol through our `ObjectStore` interface. This is the second time (after the Qwen model shutdown) that an interface or config file saved us.
+- **Lesson: check licences of tools too.** MinIO was AGPL, the same issue as PyMuPDF.
+- **Lesson: the app must not own its tables.** Postgres ignores row-level security for superusers and table owners. So there are two roles: `ldip_owner` creates tables, `ldip_app` is what the app connects as, and it cannot bypass the tenant rules (checked by an integration test).
+- **Lesson: layers and caching.** Both Dockerfiles install dependencies before copying your code, so editing code does not re-download torch. The worker is 3.5 GB mostly because of LibreOffice and torch; the API image is 475 MB because it has neither.
+- **Where to look:** `docker-compose.yml`, `docker/`, `tests/integration/test_infra.py`, D-024 and D-025.
+
+### 2026-12-24 · Phase 0 · P0.5: Database schema, migrations and row-level security
+- **What changed:** 12 tables, the first migration, per-firm isolation enforced by Postgres, and tests that try to break it.
+- **Concept: row-level security (RLS).** A policy is a hidden `WHERE` clause Postgres adds to every query on a table. We tell Postgres which firm a transaction acts for, and rows of other firms simply do not exist for it. Run `select count(*) from matters` with no firm set and you get 0, not an error.
+- **Lesson: fail closed.** After a transaction ends, a custom setting reverts to an empty string, not NULL. Casting `''` to uuid would raise an error or, with a careless policy, match wrongly. `app_tenant_id()` turns empty into NULL, and NULL matches nothing. The test `test_tenant_setting_does_not_leak_through_the_connection_pool` covers the other risk: a pooled connection keeping the last firm's setting.
+- **Lesson: RLS has gaps you must close yourself.** (1) Superusers and, without `FORCE`, table owners ignore it, so the app connects as a plain role. (2) Foreign-key checks ignore it, so with a plain `matter_id` a firm could attach a document to another firm's matter. Including `tenant_id` in the foreign key makes the database itself refuse (test: `test_foreign_keys_cannot_point_into_another_tenant`).
+- **Concept: append-only by permission.** The app role was never granted UPDATE or DELETE on `audit_log`, so even a bug or an injected prompt cannot edit history. A guarantee that rests on a missing permission beats one that rests on careful code.
+- **Concept: migrations.** A migration is a numbered, reviewable script that moves the database one step. Autogenerate drafts it from the models, but it cannot see RLS, grants or functions, so you add those by hand, then `alembic check` confirms models and database agree. We also test that the migration reverses and reapplies.
+- **Lesson: read generated code.** The draft had two bugs that would have failed or misbehaved later: the naming convention gave two constraints on `users` the same name, and `ON DELETE SET NULL` on a composite key would also try to null `tenant_id`. Postgres 15+ accepts `SET NULL (column)`, which nulls only the named column.
+- **Lesson: tests check your assumptions too.** One test failed because my test data was wrong: the second chunk shared a header containing "Termination", so a search for "terminating" correctly found it. Headers are in the search vector on purpose, because that is how a clause is found by its heading.
+- **Concept: generated columns.** `tsv_en` is computed by Postgres from the text, so it cannot go stale. Simpler than code that must remember to refresh it.
+- **Gotcha: Python names.** A column named `text` inside a model class hid SQLAlchemy's `text()` function. We import it as `sql_text`.
+- **Phase 1 to-do:** vector search with a tenant filter can return too few rows if the index search finds only other firms' neighbours first. pgvector's iterative scan addresses this; it showed `strict_order` here. Verify with the eval in P1.7.
+- **Where to look:** `db/models.py`, `alembic/versions/0001_initial_schema.py`, `tests/integration/test_database.py`, D-026, D-027.
+- **Try it:** in `psql`, connect as `ldip_app`, run `select count(*) from matters`, then `select set_config('app.tenant_id', '<a tenant id>', false)` and run it again.

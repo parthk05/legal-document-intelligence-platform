@@ -1,1 +1,1 @@
-"""SQLAlchemy models, sessions and row-level security helpers."""
+"""Database layer: models, sessions and row-level security."""

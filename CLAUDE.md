@@ -23,7 +23,7 @@ A legal document intelligence platform for Indian small and mid-sized law firms.
 | API | FastAPI, Pydantic v2, pydantic-settings |
 | DB | PostgreSQL 17 + `pgvector` (HNSW) + built-in full-text search; SQLAlchemy 2.0 + psycopg 3 + Alembic |
 | Queue | Celery 5 + Redis 7 (workers run in Docker because Celery does not support Windows) |
-| Object storage | S3 API: MinIO locally, S3-compatible cloud storage later |
+| Object storage | S3 API: RustFS locally (D-024), S3-compatible cloud storage later |
 | PDF | `pdfplumber` (text and word boxes), `pypdfium2` (page rendering). **Not PyMuPDF (AGPL)** |
 | DOCX | LibreOffice headless → PDF (gives real page numbers for citations) |
 | OCR | Tesseract (`eng+hin`, more languages as needed) behind an `OcrEngine` interface |
@@ -31,7 +31,7 @@ A legal document intelligence platform for Indian small and mid-sized law firms.
 | Embeddings / rerank | `BAAI/bge-m3` (1024-dim, multilingual) + `BAAI/bge-reranker-v2-m3`, CPU by default |
 | Auth | Built-in: argon2 hashes + short-lived JWT carrying tenant and role; OIDC/SSO in Phase 4 |
 | Frontend | React + Vite + TypeScript SPA, TanStack Query, React Router, Tailwind + shadcn/ui, react-pdf (PDF.js) for evidence highlighting, pnpm |
-| Local infra | Docker Compose: postgres (pgvector), redis, minio, api, worker, optional ollama |
+| Local infra | Docker Compose: postgres (pgvector), redis, s3 (RustFS), api, worker, optional ollama |
 
 Python package name stays `legal_document_intelligence_platform` (decision D-009).
 
@@ -41,8 +41,8 @@ Python package name stays `legal_document_intelligence_platform` (decision D-009
 src/legal_document_intelligence_platform/
   cli.py       command-line entry point
   core/        config, logging, security (JWT, hashing), tenancy context
-  db/          SQLAlchemy models, session, RLS helpers
-  storage/     ObjectStore interface + MinIO/S3 implementation
+  db/          SQLAlchemy models (models.py), base, tenant_session; RLS lives in migrations
+  storage/     ObjectStore interface + S3 (boto3) implementation
   ingest/      intake, hashing/dedup, page classification, DOCX conversion
   extract/     text-layer extraction (pdfplumber), OCR engines, page images
   parse/       structure: headings, clauses, tables, definitions, cross-refs
@@ -75,8 +75,12 @@ uv run mypy src
 uv run legal-document-intelligence-platform config-check   # validate .env and config/*.yaml
 uv run pytest                             # unit tests (no network, FakeLLM)
 uv run pytest -m integration              # needs docker compose up
-docker compose up -d postgres redis minio # local infra
-uv run alembic upgrade head               # migrate
+docker compose up -d postgres redis s3    # local infra (host ports 5433, 6379, 9100/9101)
+docker compose --profile app build        # build api and worker images (worker is ~3.5 GB)
+docker compose down                       # stop (data kept); add -v to ERASE local data
+uv run alembic upgrade head               # migrate (runs as the owner role)
+uv run alembic revision --autogenerate -m "..."   # new migration: then review it by hand
+uv run alembic check                      # do the models match the migrations?
 uv run fastapi dev src/legal_document_intelligence_platform/api/main.py
 cd frontend && pnpm install && pnpm dev
 ```

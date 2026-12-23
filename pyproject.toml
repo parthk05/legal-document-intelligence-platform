@@ -81,11 +81,16 @@ src = ["src", "tests"]
 select = ["E", "F", "I", "UP", "B", "SIM", "S"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"] # pytest uses plain assert
+# pytest uses plain assert; test fixtures use fake passwords and build SQL from constants
+"tests/**" = ["S101", "S106", "S608"]
 
 [tool.mypy]
 strict = true
 files = ["src"]
+
+[[tool.mypy.overrides]]
+module = ["pgvector.*"]  # ships no type hints
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

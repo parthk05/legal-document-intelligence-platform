@@ -58,7 +58,7 @@ Six pipeline stages all write to one Postgres database. Chat and the risk engine
                        ▼
             ┌──────────────────────────────┐
             │5 Storage: Postgres + pgvector│◄────── findings, reviews,
-            │  + FTS; MinIO for files      │        audit log, llm_calls
+            │  + FTS; S3 for files         │        audit log, llm_calls
             └──────┬───────────────┬───────┘
                    ▼               ▼
         ┌────────────────┐  ┌─────────────────┐   ┌──────────────────┐
@@ -72,11 +72,11 @@ Six pipeline stages all write to one Postgres database. Chat and the risk engine
 
 | Stage | Pilot choice (local-first) | At scale |
 |---|---|---|
-| 1. Intake | FastAPI upload → MinIO; SHA-256 dedup; per-page born-digital vs scanned classification; Celery + Redis queues | Event-driven per-tenant queues |
+| 1. Intake | FastAPI upload → S3 storage (RustFS locally); SHA-256 dedup; per-page born-digital vs scanned classification; Celery + Redis queues | Event-driven per-tenant queues |
 | 2. Text extraction | pdfplumber words with boxes for text layers; Tesseract (`image_to_data`, word confidence) on pypdfium2-rendered page images; DOCX → PDF via LibreOffice | Managed OCR (Textract/Azure DI) or GPU PaddleOCR |
 | 3. Structure parsing | Rules over layout (numbering patterns, font size, indentation) + a small LLM pass for unclear clause boundaries; definitions list; cross-reference graph | Fine-tuned layout model |
 | 4. Enrichment | Bulk-tier open model (currently gpt-oss-20b on Groq, D-022) for classification, extraction and summaries; hard-tier larger model for difficult cases; BGE-M3 embeddings | Distilled in-house classifiers |
-| 5. Storage | Postgres 17 + pgvector (HNSW) + FTS; MinIO | Dedicated vector store past ~10M chunks |
+| 5. Storage | Postgres 17 + pgvector (HNSW) + FTS; S3 storage (RustFS locally) | Dedicated vector store past ~10M chunks |
 | 6. Retrieval + chat | Router → hybrid (dense + FTS, RRF fusion) → bge-reranker → answer with citations → verifier | Per-client tuned rerankers |
 
 ### Chunking and context

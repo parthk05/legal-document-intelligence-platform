@@ -27,7 +27,7 @@ Goal: a running skeleton with infra, schema, LLM adapter, config and eval harnes
 
 ### P0.3 Package skeleton and config
 - Create the folders from CLAUDE.md "Repository layout", each with `__init__.py`.
-- `pkg/core/config.py`: `Settings(BaseSettings)`, covering DB URL, Redis URL, MinIO endpoint and keys, JWT secret, provider API keys (`GROQ_API_KEY`, `OPENROUTER_API_KEY`), `OLLAMA_BASE_URL`, paths to `config/` and `playbooks/`.
+- `pkg/core/config.py`: `Settings(BaseSettings)`, covering DB URL, Redis URL, S3 endpoint and keys, JWT secret, provider API keys (`GROQ_API_KEY`, `OPENROUTER_API_KEY`), `OLLAMA_BASE_URL`, paths to `config/` and `playbooks/`.
 - `pkg/core/logging.py`: structlog JSON logs with `request_id`, `tenant_id`, `document_id` bound in context.
 - `config/models.yaml`: providers (base_url, api-key env var, region, supports_batch), tiers (each with `supports_json_schema`), embedding, reranker and prices (D-023). Sketch (the real file is the source of truth):
   ```yaml
@@ -47,13 +47,13 @@ Goal: a running skeleton with infra, schema, LLM adapter, config and eval harnes
 - **Done when:** `Settings()` loads from `.env`; YAML configs load into Pydantic models with validation; unit test covers config loading.
 
 ### P0.4 Docker Compose infrastructure
-- `docker-compose.yml` services: `postgres` (`pgvector/pgvector:pg17`, volume, healthcheck), `redis:7`, `minio` (+ bucket creation job), `api` (profile `app`), `worker` (profile `app`), `ollama` (profile `local-llm`).
+- `docker-compose.yml` services: `postgres` (`pgvector/pgvector:pg17`, volume, healthcheck), `redis:7`, `s3` (`rustfs/rustfs`, D-024), `api` (profile `app`), `worker` (profile `app`), `ollama` (profile `local-llm`). Host ports are off the defaults (5433, 9100/9101, 8010) and bound to 127.0.0.1. `docker/postgres/init.sh` enables pgvector and creates the non-owner `ldip_app` role. The bucket is created by the S3 store code (P0.6), not by a compose job.
 - `docker/worker.Dockerfile`: `python:3.14-slim` + `tesseract-ocr tesseract-ocr-eng tesseract-ocr-hin libreoffice-writer-nogui` (or `libreoffice-core`) + `uv sync --group extraction --group ml` (torch CPU index).
 - `docker/api.Dockerfile`: slim, no ML dependencies.
-- **Done when:** `docker compose up -d postgres redis minio` turns healthy; `docker compose --profile app up` starts api and worker; the worker logs show Tesseract with the `hin` language.
+- **Done when:** `docker compose up -d postgres redis s3` turns healthy; `docker compose --profile app build` succeeds and the worker image shows Tesseract with `hin`, LibreOffice and torch (CPU). Starting api and worker as services needs code that arrives later (api in P0.11, Celery app in P1.2), so that check moves there.
 
 ### P0.5 Database schema, migrations and RLS
-- `pkg/db/base.py` (DeclarativeBase, UUIDv7-style PK mixin, `tenant_id` mixin, timestamps), `pkg/db/session.py` (engine, session factory, `tenant_session(tenant_id)` context manager that runs `SET LOCAL app.tenant_id`).
+- `pkg/db/base.py` (DeclarativeBase, UUIDv7 PK mixin using Python 3.14's `uuid.uuid7`, `tenant_id` mixin, timestamps, constraint naming convention), `pkg/db/session.py` (engine as the app role; `tenant_session(engine, tenant_id)` runs `set_config('app.tenant_id', ..., true)`, the parameterised `SET LOCAL`), `pkg/db/models.py`.
 - Core tables (first migration):
   - `tenants`, `users` (email, password_hash, role, tenant_id), `matters`, `matter_access` (ethical walls: deny list).
   - `documents` (matter_id, filename, mime, sha256, status, storage keys, page_count, doc_type), `document_stages` (document_id, stage, status, attempts, error, updated_at).
@@ -62,13 +62,15 @@ Goal: a running skeleton with infra, schema, LLM adapter, config and eval harnes
   - `definitions` (document_id, term, definition_text, chunk_id), `cross_refs` (from_chunk_id, to_chunk_id, ref_text).
   - `llm_calls`, `audit_log` (append-only: insert-only grant, no update or delete).
   - Later phases add: `clauses`, `extractions`, `findings`, `finding_evidence`, `agent_runs`, `reviews`, `conversations`, `messages`.
+- Built as specified, with these additions (D-026, D-027): `tsv_en` and `tsv_simple` are Postgres-computed (generated) columns, so enrichment only writes `embedding`; children of `documents` also carry `matter_id` so retrieval filters on it without a join; foreign keys include `tenant_id` (and `matter_id`) so a row can never point into another firm or matter; `chunks` has a `position`; `llm_calls` and `audit_log` store `matter_id`/`user_id` without foreign keys so the records outlive deletions.
 - Indexes: HNSW on `chunks.embedding` (`vector_cosine_ops`), GIN on both tsvectors, `(tenant_id, matter_id)` B-trees, unique `(tenant_id, sha256)` on documents.
-- RLS: `ALTER TABLE ... ENABLE ROW LEVEL SECURITY; CREATE POLICY tenant_isolation USING (tenant_id = current_setting('app.tenant_id')::uuid)` on every tenant table; the app connects as a non-owner role so policies apply.
-- **Done when:** `alembic upgrade head` on a fresh DB works; integration test proves that tenant A's session cannot read tenant B's rows (`SELECT` returns 0) and that `audit_log` rejects `UPDATE`.
+- RLS: `ENABLE` and `FORCE ROW LEVEL SECURITY` plus a `tenant_isolation` policy on every table, using the SQL function `app_tenant_id()` (unset means NULL means no rows). `tenants` is filtered by `id`. The app connects as `ldip_app` (no superuser, no BYPASSRLS, created by `docker/postgres/init.sh`); migrations run as `ldip_owner` via `MIGRATION_DATABASE_URL`. `ldip_app` gets SELECT only on `tenants` and INSERT/SELECT only on `audit_log` and `llm_calls`.
+- **Done when:** `alembic upgrade head` on a fresh DB works; integration test proves that tenant A's session cannot read tenant B's rows (`SELECT` returns 0) and that `audit_log` rejects `UPDATE`. (Done, plus: writes into another firm are refused, no tenant means no rows, the setting does not leak through the connection pool, cross-firm foreign keys are refused, matter deletion cascades, and the migration reverses and reapplies. The tests build a throwaway database, so dev data is untouched.)
+- **Open for P1.1:** logging in must find a user before a tenant is known, which row-level security blocks. Plan: a small `SECURITY DEFINER` function, or login by firm slug.
 
 ### P0.6 Object storage
-- `pkg/storage/base.py` `ObjectStore` Protocol (`put`, `get`, `presigned_url`, `delete_prefix`); `s3.py` (boto3 → MinIO); `memory.py` fake for tests.
-- **Done when:** integration test round-trips a file through MinIO; unit tests use the in-memory store.
+- `pkg/storage/base.py` `ObjectStore` Protocol (`put`, `get`, `presigned_url`, `delete_prefix`); `s3.py` (boto3 → RustFS locally; creates the bucket if missing); `memory.py` fake for tests.
+- **Done when:** integration test round-trips a file through the local S3 store; unit tests use the in-memory store.
 
 ### P0.7 LLM adapter
 - `pkg/llm/client.py`: `LLMClient.complete(task_tier, messages, output_model: type[BaseModel] | None, **opts) -> LLMResult`.
@@ -98,7 +100,7 @@ Goal: a running skeleton with infra, schema, LLM adapter, config and eval harnes
 - **Done when:** the script runs and its output is pasted into PROGRESS.md with the date and price sources.
 
 ### P0.11 Minimal API and frontend shells
-- `pkg/api/main.py`: FastAPI app, `/health` (checks DB, Redis, MinIO), CORS for the Vite dev server, request-id middleware, error handler.
+- `pkg/api/main.py`: FastAPI app, `/health` (checks DB, Redis, S3), CORS for the Vite dev server, request-id middleware, error handler.
 - `frontend/`: `pnpm create vite` (react-ts), Tailwind + shadcn/ui init, React Router, TanStack Query, a health page calling `/health`; `pnpm gen:api` script using `openapi-typescript`.
 - **Done when:** `/health` returns green; the frontend shows it.
 
@@ -116,7 +118,7 @@ Goal: a running skeleton with infra, schema, LLM adapter, config and eval harnes
 - **Done when:** tests cover login, expired token, role denial, and a user blocked from a walled matter.
 
 ### P1.2 Intake
-- `POST /matters/{id}/documents` (multipart, many files): stream to MinIO, compute SHA-256, dedup per tenant (return the existing doc), create `documents` row, write audit log, enqueue `pipeline.start(document_id)`.
+- `POST /matters/{id}/documents` (multipart, many files): stream to S3 storage, compute SHA-256, dedup per tenant (return the existing doc), create `documents` row, write audit log, enqueue `pipeline.start(document_id)`.
 - Allowed MIME types: PDF, DOCX, PNG/JPEG/TIFF; size limit from config. (Virus scan: ClamAV container is a Phase 4 item; leave a hook.)
 - `pkg/workers/celery_app.py`: queues, routing, `acks_late=True`, `task_reject_on_worker_lost=True`, retry policy.
 - `pkg/workers/pipeline.py`: chain `normalize → extract → parse → enrich → index`, each a task that calls the idempotent stage function and updates `document_stages`.
@@ -124,7 +126,7 @@ Goal: a running skeleton with infra, schema, LLM adapter, config and eval harnes
 
 ### P1.3 Normalisation (format → PDF + page images)
 - DOCX → PDF via `soffice --headless --convert-to pdf` (subprocess with timeout); images → single-page PDF (Pillow).
-- Render every page to PNG at 300 DPI with pypdfium2 → MinIO (`pages/{n}.png`); also a 1200 px preview for the UI.
+- Render every page to PNG at 300 DPI with pypdfium2 → S3 storage (`pages/{n}.png`); also a 1200 px preview for the UI.
 - **Done when:** a DOCX, a JPEG and a PDF each produce correct page counts and images.
 
 ### P1.4 Text extraction and page classification
