@@ -69,19 +69,21 @@ Goal: a running skeleton with infra, schema, LLM adapter, config and eval harnes
 - **Open for P1.1:** logging in must find a user before a tenant is known, which row-level security blocks. Plan: a small `SECURITY DEFINER` function, or login by firm slug.
 
 ### P0.6 Object storage
-- `pkg/storage/base.py` `ObjectStore` Protocol (`put`, `get`, `presigned_url`, `delete_prefix`); `s3.py` (boto3 → RustFS locally; creates the bucket if missing); `memory.py` fake for tests.
-- **Done when:** integration test round-trips a file through the local S3 store; unit tests use the in-memory store.
+- `pkg/storage/base.py` `ObjectStore` Protocol (`put`, `get`, `presigned_url`, `delete_prefix`) with `ObjectNotFoundError` and key validation; `s3.py` (boto3 → RustFS locally; `ensure_bucket()`; `S3_PUBLIC_ENDPOINT_URL` for browser links); `memory.py` fake for tests; `keys.py` (`{tenant}/{matter}/{document}/original.ext`, `pages/{n}.png`, `pages/{n}.preview.png`, built from ids only; D-028).
+- `put` takes bytes. If P1.2 finds large uploads too heavy for memory, add a streaming variant then.
+- **Done when:** integration test round-trips a file through the local S3 store; unit tests use the in-memory store. (Done: one shared contract test class runs against both stores; S3-only tests cover presigned downloads, unsigned requests being refused, and deleting more objects than one batch.)
 
 ### P0.7 LLM adapter
-- `pkg/llm/client.py`: `LLMClient.complete(task_tier, messages, output_model: type[BaseModel] | None, **opts) -> LLMResult`.
-  - Resolves tier → provider and model from `models.yaml`; builds an `openai.OpenAI(base_url=..., api_key=...)` per provider (cached).
+- `pkg/llm/client.py`: `LLMClient.complete(task, messages, output_model: type[BaseModel] | None, context: CallContext | None) -> LLMResult` (D-029).
+  - Resolves task → tier → provider and model from `models.yaml`; builds an `openai.OpenAI(base_url=..., api_key=...)` per provider (cached).
+  - Cost guards before every hosted call: `ALLOW_PAID_LLM_CALLS` switch, daily budget, per-call worst-case limit, per-task output cap.
   - Structured output per D-014: JSON-schema mode if supported, otherwise JSON mode plus a schema in the prompt; Pydantic validation; one repair retry.
   - Retries with backoff on 429/5xx; on repeated failure, falls over to the `fallback` tier.
   - Reasoning control per tier (provider parameter, e.g. Groq `reasoning_effort` for gpt-oss, or a `/no_think` prompt suffix for Qwen3 on Ollama). Verify against current provider docs.
   - Logs every call to `llm_calls` (with cost from `prices`).
 - `pkg/llm/fake.py`: `FakeLLM` returning scripted responses keyed by prompt template, for deterministic tests.
 - `pkg/llm/prompts/`: prompt templates as files with a version header; `render(name, **vars)`. Untrusted document text always goes inside clear delimiters (`<document>...</document>`) with an instruction that text inside is data.
-- **Done when:** unit tests (FakeLLM) cover validation and the repair retry; `uv run pytest -m integration -k groq_smoke` makes one real call to the bulk tier and gets a validated Pydantic object; an Ollama smoke test runs when `--profile local-llm` is up.
+- **Done when:** unit tests (FakeLLM and a fake SDK client) cover validation, the repair retry, truncation, fallback and the cost guards (done, 22 tests); `ALLOW_PAID_LLM_CALLS=true uv run pytest -m integration -k groq_smoke` makes one real call per test to the bulk tier and gets a validated Pydantic object, logged to `llm_calls` (written, **not yet run: needs the user's approval**); an Ollama smoke test runs when `--profile local-llm` is up (Ollama is not installed; optional).
 
 ### P0.8 Embedder and reranker interfaces
 - `pkg/enrich/embedder.py`: `Embedder` Protocol; `BgeM3Embedder` (sentence-transformers, `normalize_embeddings=True`, batch size from config, CPU); `FakeEmbedder` (deterministic hash vectors).

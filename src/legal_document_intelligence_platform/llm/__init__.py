@@ -1,1 +1,1 @@
-"""LLM client, providers, prompt templates and output schemas."""
+"""LLM access: one client for every provider, fakes for tests, prompts and output schemas."""

@@ -1,1 +1,1 @@
-"""Evaluation harness and metrics."""
+"""Evaluation harness: suites, metrics and the runner."""

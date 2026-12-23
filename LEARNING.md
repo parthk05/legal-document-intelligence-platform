@@ -127,3 +127,35 @@ Open-weight models (Qwen, Llama, gpt-oss, ...) can be run by anyone. Hosted prov
 - **Phase 1 to-do:** vector search with a tenant filter can return too few rows if the index search finds only other firms' neighbours first. pgvector's iterative scan addresses this; it showed `strict_order` here. Verify with the eval in P1.7.
 - **Where to look:** `db/models.py`, `alembic/versions/0001_initial_schema.py`, `tests/integration/test_database.py`, D-026, D-027.
 - **Try it:** in `psql`, connect as `ldip_app`, run `select count(*) from matters`, then `select set_config('app.tenant_id', '<a tenant id>', false)` and run it again.
+
+### 2026-12-24 · Phase 0 · P0.6: Object storage behind an interface
+- **What changed:** a four-method storage contract, a real S3 implementation, an in-memory fake, and a function that builds storage keys from ids.
+- **Concept: contract tests.** One set of tests runs against every implementation. The in-memory fake is only useful for fast tests if it behaves like the real thing; sharing the tests enforces that. When we add another backend (a cloud S3 service, say), it must pass the same tests.
+- **Concept: object stores have no folders.** `a/b/c.txt` is just one long key; a "folder" is a prefix. So "delete this matter" means "delete every key starting with `tenant/matter/`", and prefixes need care: `a/b` also matches `a/bc`. That is why `delete_prefix` insists on a trailing `/`, and why an empty prefix is refused (it would delete everything). The test `test_delete_prefix_removes_only_that_folder` plants a sibling `m10` next to `m1` to prove it.
+- **Concept: presigned URLs.** The server signs a link with its secret key and an expiry time. Whoever holds the link can fetch that one object until it expires, with no login, so the browser can load page images straight from storage. We checked both sides: with the link it downloads, without the signature it is refused. A link is as sensitive as the document itself.
+- **Lesson: addresses differ by who is asking.** Inside Docker the server is `s3:9000`; from your browser it is `localhost:9100`. A link signed for the first is useless to the second, so signing uses a separate public address.
+- **Lesson: never build paths from user input.** File names come from users (`../../etc/passwd.pdf`). Keys use only ids we generated, and the extension is checked against a strict pattern.
+- **Gotcha:** two test files with the same name in different folders confuse pytest (`import file mismatch`). Unique file names fix it.
+- **Where to look:** `storage/`, `tests/storage_contract.py`, D-028.
+
+### 2026-12-24 · Phase 0 · P0.7: The LLM adapter and keeping costs under control
+- **What changed:** one client for every model provider, a scripted fake for tests, prompt files, and several layers of spending protection.
+- **Concept: tasks, tiers and models.** The code says what job it is doing (`chat_answer`); config says which model does it. Cheap jobs (classifying a question) run on a small model, the answer a lawyer reads runs on a bigger one. Changing a model is a one-line edit, and the eval harness will tell us whether the cheap model is good enough.
+- **Concept: reasoning models spend tokens thinking.** gpt-oss writes hidden reasoning before its answer, and those tokens are generally billed as output. A low `reasoning_effort` keeps simple jobs cheap, and `max_output_tokens` is a hard ceiling on what any one call can cost. If the cap is too low the answer is cut off, which we treat as an error to fix in config, not something to retry (retrying would pay twice).
+- **Concept: defence in depth for money.** (1) a master switch that is off by default, (2) a daily budget read from our own call log, (3) a per-call worst-case estimate before sending, (4) the answer cap, (5) at most one repair retry. Each is a separate test. No single bug can run up a large bill.
+- **Concept: structured output, again.** The model must return JSON that fits a Pydantic class. If it does not, we show it its own answer and the error, once. The fake SDK in the tests lets us check this logic for free, including the failure paths that are hard to trigger on demand with a real provider (outages, cut-off answers).
+- **Concept: prompt files and untrusted text.** Prompts live in files with a version number so a log row can say which prompt produced an answer. Document text is wrapped in `<document>` tags and any closing tag inside it is neutralised, so a contract cannot "end" the data section and start giving orders (test: `test_prompt_template_has_a_version_and_fences_untrusted_text`).
+- **Lesson: unverified assumptions stay switched off.** We do not yet know that Groq's schema mode behaves with our models, so `supports_json_schema` is false and the live test tries both modes. Prove it, then flip it.
+- **Lesson: log failures too.** A failed or truncated call still cost something and is still evidence; the call log records every attempt.
+- **Where to look:** `llm/client.py`, `config/models.yaml`, `tests/unit/test_llm.py`, D-029.
+
+### 2026-12-24 · Phase 0 · P0.9 (first half): The evaluation harness
+- **What changed:** a command that scores a system against a labelled suite and says which items caused each miss.
+- **Concept: you cannot improve what you do not measure.** Every later change (a prompt, a model, a chunking rule) gets judged by these numbers, not by feel. We built the measuring stick before the thing it measures.
+- **Concept: test the test.** The toy suite holds deliberate mistakes (a paraphrased quote, a missed page, an invented answer, a missed critical clause) and the unit test checks that each one is caught and scored as worked out by hand. If the harness silently ignored a failure, every future result would be wrong.
+- **Concept: a missing number is not 100%.** With nothing to measure, a rate is "n/a", never a perfect score; a system that skips a question is an error, not a pass.
+- **Concept: calibration error (ECE).** Predictions are grouped by stated confidence; each group's average confidence is compared with how often it was right. The toy system says 0.9 and is right 80% of the time in that bucket, and claims 0.6 on an item it got wrong, giving 0.266 against a target of 0.05.
+- **Concept: precision vs recall, in practice.** One false alarm (`auto_renewal`) lowers precision; one missed critical indemnity lowers recall, and recall on high-severity items is the number that matters most here. The suite reports it separately.
+- **Lesson: verbatim does not mean byte-identical.** PDFs break words across lines, smart quotes replace straight ones, ligatures like ﬁ appear. We normalise both sides, but a changed number ("sixty" for "thirty") must still fail; tests cover both directions (D-031).
+- **Where to look:** `eval/`, `core/text.py`, `tests/fixtures/eval/toy/`, `tests/unit/test_eval.py`.
+- **Try it:** `uv run legal-document-intelligence-platform eval`, then edit one line in `stub_answers.jsonl` and watch the named cause change.

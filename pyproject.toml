@@ -80,6 +80,10 @@ src = ["src", "tests"]
 # SIM: simplifications, S: security checks
 select = ["E", "F", "I", "UP", "B", "SIM", "S"]
 
+# typer declares command-line options as parameter defaults; that is its intended use
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["typer.Option", "typer.Argument"]
+
 [tool.ruff.lint.per-file-ignores]
 # pytest uses plain assert; test fixtures use fake passwords and build SQL from constants
 "tests/**" = ["S101", "S106", "S608"]
@@ -89,11 +93,12 @@ strict = true
 files = ["src"]
 
 [[tool.mypy.overrides]]
-module = ["pgvector.*"]  # ships no type hints
+module = ["pgvector.*", "boto3.*", "botocore.*", "sentence_transformers.*", "torch.*"]  # ship no type hints
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]  # lets unit and integration tests share helpers
 asyncio_default_fixture_loop_scope = "function"
 # Plain `pytest` stays free, fast and offline. Opt in with `-m integration`.
 addopts = "--strict-markers -m 'not integration and not eval'"

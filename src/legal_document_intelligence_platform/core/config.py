@@ -10,7 +10,7 @@ Both are validated on load, so a typo fails at startup and not halfway through a
 from datetime import date
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
@@ -35,12 +35,20 @@ class Settings(BaseSettings):
     s3_endpoint_url: str = "http://localhost:9100"
     s3_access_key: SecretStr | None = SecretStr("ldipdev")
     s3_secret_key: SecretStr | None = SecretStr("ldipdev-secret")
+    # Address put into download links, when browsers reach storage differently than the
+    # server does (e.g. inside Docker). Unset means: same as s3_endpoint_url.
+    s3_public_endpoint_url: str | None = None
     s3_bucket: str = "documents"
     jwt_secret: SecretStr | None = None
 
     groq_api_key: SecretStr | None = None
     openrouter_api_key: SecretStr | None = None
+    google_api_key: SecretStr | None = None  # Gemini API (Google AI Studio)
     ollama_base_url: str = "http://localhost:11434/v1"
+
+    # The master switch for spending money. Off by default: the LLM client refuses to call
+    # any hosted provider until you turn this on, on purpose, for a run you approved.
+    allow_paid_llm_calls: bool = False
 
     log_level: str = "INFO"
     config_dir: Path = Path("config")
@@ -63,6 +71,8 @@ class Provider(StrictModel):
     api_key_env: str | None
     region: str
     supports_batch: bool = False
+    # The name this provider uses for "maximum answer length".
+    max_tokens_param: str = "max_completion_tokens"
 
 
 class Tier(StrictModel):
@@ -70,6 +80,20 @@ class Tier(StrictModel):
     model: str
     temperature: float = Field(default=0.0, ge=0, le=2)
     supports_json_schema: bool = False
+    supports_reasoning_effort: bool = False
+
+
+class Task(StrictModel):
+    """One kind of job, and the settings that suit it."""
+
+    tier: str
+    max_output_tokens: int = Field(gt=0, le=65536)  # a hard cap on what one call can cost
+    reasoning_effort: Literal["low", "medium", "high"] | None = None
+
+
+class Limits(StrictModel):
+    daily_budget_usd: float = Field(gt=0)  # calls are refused once today's spend reaches this
+    max_cost_per_call_usd: float = Field(gt=0)  # refuse a call whose worst case exceeds this
 
 
 class LocalModel(StrictModel):
@@ -77,6 +101,7 @@ class LocalModel(StrictModel):
 
     model: str
     batch_size: int = Field(gt=0)
+    max_seq_length: int = Field(default=1024, gt=0)  # longer inputs are cut: memory grows fast
 
 
 class Price(StrictModel):
@@ -90,6 +115,8 @@ class Price(StrictModel):
 class ModelsConfig(StrictModel):
     providers: dict[str, Provider]
     tiers: dict[str, Tier]
+    tasks: dict[str, Task]
+    limits: Limits
     embedding: LocalModel
     reranker: LocalModel
     prices: dict[str, Price]  # keyed "provider/model"
@@ -107,6 +134,14 @@ class ModelsConfig(StrictModel):
             key = f"{tier.provider}/{tier.model}"
             if provider.api_key_env is not None and key not in self.prices:
                 raise ValueError(f"tier '{name}' has no price entry for '{key}'")
+        for name, task in self.tasks.items():
+            task_tier = self.tiers.get(task.tier)
+            if task_tier is None:
+                raise ValueError(f"task '{name}' uses unknown tier '{task.tier}'")
+            if task.reasoning_effort and not task_tier.supports_reasoning_effort:
+                raise ValueError(
+                    f"task '{name}' sets reasoning_effort but tier '{task.tier}' ignores it"
+                )
         return self
 
 

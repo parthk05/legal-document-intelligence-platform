@@ -79,6 +79,25 @@ Six pipeline stages all write to one Postgres database. Chat and the risk engine
 | 5. Storage | Postgres 17 + pgvector (HNSW) + FTS; S3 storage (RustFS locally) | Dedicated vector store past ~10M chunks |
 | 6. Retrieval + chat | Router → hybrid (dense + FTS, RRF fusion) → bge-reranker → answer with citations → verifier | Per-client tuned rerankers |
 
+### Models by task
+
+`config/models.yaml` is the source of truth; this is the plan. Prices are Groq's, per million input/output tokens (2026-12-21). "Effort" is the model's reasoning setting: more effort means more (billed) output tokens.
+
+| Job | Tier / model | Effort | Why |
+|---|---|---|---|
+| Question routing, structure assist, document metadata, clause classification, summaries, reviewer context | bulk: `openai/gpt-oss-20b` ($0.17 / $0.36) | low | Short, well-defined, high volume |
+| Playbook extraction, absence sweep, reviewer verifier | bulk: `gpt-oss-20b` | medium | The risk engine's recall depends on these; the eval may promote them to `hard` |
+| Chat answers, reviewer briefing | hard: `openai/gpt-oss-120b` ($0.33 / $0.71) | medium | Written answers a lawyer reads |
+| Reviewer challenger | hard: `gpt-oss-120b` | high | Tries to disprove a finding; the one place extra thinking pays |
+| Embeddings, reranking | `bge-m3`, `bge-reranker-v2-m3` on this machine | n/a | Free |
+| OCR, page rendering, DOCX conversion | Tesseract, pypdfium2, LibreOffice on this machine | n/a | Free |
+| Unit tests | `FakeLLM` | n/a | Free |
+| Local development (optional) | `ollama` `qwen3:4b` | n/a | Free, not installed |
+
+Candidate, not used yet: `gemini_lite` (`gemini-2.5-flash-lite` through Google's OpenAI-compatible endpoint, listed at about $0.10 / $0.40; unverified, see D-030). No task points at it until the eval harness compares it with `gpt-oss-20b` on the same questions.
+
+Not used by default: `qwen/qwen3.8-27b` (preview, $0.80 / $4.00, about 11 times the output price of gpt-oss-20b; only for an eval comparison) and the Llama prompt-guard classifiers (possible later as an injection screen).
+
 ### Chunking and context
 - **Chunks are clauses**, not fixed token windows. Each carries a header: document title, parties, clause path (e.g. "Clause 14.2, Termination"), page range.
 - **Defined terms resolved at query time**: definitions of terms used in retrieved clauses are attached to the prompt.

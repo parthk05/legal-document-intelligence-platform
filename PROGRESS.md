@@ -23,10 +23,10 @@ Legend: ✅ done · 🟡 in progress · ⬜ not started · ⛔ blocked
 | P0.3 | Package skeleton and config | ✅ | |
 | P0.4 | Docker Compose infrastructure | ✅ | api/worker service start deferred to P0.11 / P1.2 (no app code yet); MinIO replaced by RustFS (D-024) |
 | P0.5 | DB schema, migrations, RLS | ✅ | login lookup under RLS is an open point for P1.1 |
-| P0.6 | Object storage | ⬜ | |
-| P0.7 | LLM adapter | ⬜ | model IDs checked 2026-12-21 (D-022); re-check when building |
-| P0.8 | Embedder and reranker | ⬜ | |
-| P0.9 | Dev corpus and eval harness skeleton | ⬜ | |
+| P0.6 | Object storage | ✅ | `put` takes bytes; streaming deferred to P1.2 if needed |
+| P0.7 | LLM adapter | 🟡 | code and 22 unit tests done; the live Groq smoke test waits for approval |
+| P0.8 | Embedder and reranker | 🟡 | interfaces, fakes and unit tests done; the real-model check (English/Hindi, CPU speed) is running in the worker container |
+| P0.9 | Dev corpus and eval harness skeleton | 🟡 | harness, metrics, toy suite and `eval` command done; dev corpus (CUAD sample, synthetic Indian contracts, scans, Hindi page) not started |
 | P0.10 | Cost model (open models) | ⬜ | |
 | P0.11 | Minimal API and frontend shells | ⬜ | |
 
@@ -45,6 +45,32 @@ Tracked here as each phase starts (step IDs as in `IMPLEMENTATION.md`).
 | Cost per document (Base) | from cost model | n/a | |
 
 ## Log
+
+### 2026-12-24: Eval harness (P0.9, first half)
+- Added `eval/metrics.py`, `eval/dataset.py`, `eval/runner.py`, the `eval` command in `cli.py`, the toy suite in `tests/fixtures/eval/toy/` (10 questions, 8 labels, recorded stub answers with deliberate mistakes), `tests/unit/test_eval.py`; `core/text.py` gained `normalize_for_match` and `quote_in_text` (strict pass, then a loose pass that ignores spaces and hyphens; the future citation verifier reuses them); ruff setting for typer options.
+- Verified: toy scores match hand calculations (citation exactness 6/7, calibration error 0.266, high-severity recall 0.5); 94 unit tests pass; ruff and mypy clean. Missing system answers are an error, not a silent pass.
+- Not done: the dev corpus. Needs a decision on how to make Hindi PDFs (a Devanagari font in the worker image).
+
+### 2026-12-24: Embedder and reranker (P0.8), real-model check pending
+- Added `enrich/embedder.py` (`Embedder`, `BgeM3Embedder`, `FakeEmbedder`, `cosine`), `retrieval/reranker.py` (`Reranker`, `BgeReranker`, `FakeReranker`, overflow-safe `sigmoid`), `core/text.py` (`simple_tokens`), `tests/unit/test_embedding.py`, `tests/integration/test_embedding_models.py`; `max_seq_length` in `config/models.yaml`. Real models load only on first use, so the API stays light. Reranker scores are mapped to 0 to 1 so a score floor means the same thing on every question.
+- Bug found by a test: `sigmoid` overflowed on very negative scores; fixed.
+- Verified: 71 unit tests (at the time) pass; ruff and mypy clean.
+- Pending: the real-model run in the worker container (about 4.5 GB of free downloads into the `ldip_hfcache` volume). The first attempt failed because the container had stale source; fixed by mounting `src`. Results, including CPU speed, go in here when it finishes.
+
+### 2026-12-24: Gemini explored as a candidate provider (D-030)
+- Added provider `google` and tier `gemini_lite` to `config/models.yaml` (no task uses it), `GOOGLE_API_KEY` setting and `.env.example` entry, a price placeholder.
+- Free calls made: Google's model list (key works). Findings: free-tier content is used to improve Google's products (synthetic or public text only); `gemini-2.5-flash-lite` is listed at about $0.10 / $0.40 per 1M tokens (unverified); several Gemini 3.x Flash prices double on 2027-01-01. Nothing was called that generates text.
+
+### 2026-12-24: LLM adapter (P0.7), code complete, live test pending
+- Added `llm/base.py`, `llm/client.py`, `llm/fake.py`, `llm/prompts.py`, `llm/prompts/smoke_extract.txt`, `llm/recorder.py`, `llm/schemas.py`, `tests/unit/test_llm.py`, `tests/integration/test_llm_smoke.py`; `config/models.yaml` now has `tasks:` (13 jobs) and `limits:`; new setting `ALLOW_PAID_LLM_CALLS` (default false); CLAUDE.md §3a (cost safety).
+- Verified: 62 unit tests, 40 integration tests (2 paid smoke tests skipped), ruff and mypy pass. **No paid calls made.** The only external call was Groq's free model-list request: `openai/gpt-oss-20b`, `openai/gpt-oss-120b` and `qwen/qwen3.8-27b` are active with the context sizes expected.
+- From Groq's docs: `gpt-oss-20b/120b` support JSON-schema output (best-effort and strict) and `reasoning_effort` low/medium/high. Not found in the docs: whether reasoning tokens are billed as output (assumed yes, and capped by `max_output_tokens`), and the free-plan rate limits (see `console.groq.com/settings/limits`).
+- Waiting on: approval for the two live smoke calls (about $0.0004 in total).
+
+### 2026-12-24: Object storage (P0.6)
+- Added `storage/base.py`, `storage/keys.py`, `storage/memory.py`, `storage/s3.py`, `tests/storage_contract.py`, `tests/unit/test_storage.py`, `tests/integration/test_storage_s3.py`; new optional setting `S3_PUBLIC_ENDPOINT_URL`; pytest `pythonpath = ["tests"]`; mypy ignore for `boto3`/`botocore`.
+- Verified: 41 unit tests and 40 integration tests pass; ruff and mypy clean; no test buckets or databases left behind. Presigned links download without credentials; the same URL without its signature is refused.
+- Next: P0.7 (LLM adapter). It needs a Groq API key for the smoke test, which is free to create. Unit tests need no key.
 
 ### 2026-12-24: Database schema, migrations and RLS (P0.5)
 - Added `db/base.py`, `db/session.py`, `db/models.py` (12 tables), `alembic.ini`, `alembic/env.py`, `alembic/versions/0001_initial_schema.py` (tables, `app_tenant_id()`, RLS policies, grants), `tests/integration/conftest.py`, `tests/integration/test_database.py`, `tests/unit/test_models.py`; new setting `MIGRATION_DATABASE_URL`; mypy override for `pgvector`.

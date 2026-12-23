@@ -73,8 +73,10 @@ uv sync --group extraction --group ml     # also PDF/OCR libs and torch (large; 
 uv run ruff check . && uv run ruff format --check .
 uv run mypy src
 uv run legal-document-intelligence-platform config-check   # validate .env and config/*.yaml
+uv run legal-document-intelligence-platform eval            # score the toy evaluation suite (free)
 uv run pytest                             # unit tests (no network, FakeLLM)
-uv run pytest -m integration              # needs docker compose up
+uv run pytest -m integration              # needs docker compose up; paid LLM tests are skipped
+ALLOW_PAID_LLM_CALLS=true uv run pytest -m integration -k groq_smoke   # SPENDS MONEY: ask first
 docker compose up -d postgres redis s3    # local infra (host ports 5433, 6379, 9100/9101)
 docker compose --profile app build        # build api and worker images (worker is ~3.5 GB)
 docker compose down                       # stop (data kept); add -v to ERASE local data
@@ -119,6 +121,13 @@ Before ending a turn that changed files, re-read the changed areas of these docs
 - All DB access goes through a session that has set the tenant context (`SET LOCAL app.tenant_id`). No raw cross-tenant queries outside admin or migration code.
 - Write tests along with the code: unit tests use the FakeLLM and fake stores; integration tests are marked `@pytest.mark.integration`.
 - Add a dependency only when needed, with `uv add`, and log notable ones in `DECISIONS.md`. Check that the licence allows commercial SaaS use (avoid AGPL/GPL in the shipped backend).
+
+### 3a. Cost safety (MANDATORY)
+
+- **Never make a call that costs money without the user's explicit approval first**: say which model, how many calls, and the estimated cost, and wait. This covers hosted LLM calls, paid tests and bulk runs. Free read-only calls (for example listing models) are fine.
+- Hosted providers are blocked unless `ALLOW_PAID_LLM_CALLS=true`. Never put it in `.env` or set it for a run the user has not approved. Tests that spend money are skipped without it.
+- Every job is a **task** in `config/models.yaml` with its own tier, answer cap and reasoning effort, so each use case gets the cheapest model that does it well. Add a task rather than reusing one with different needs.
+- Cost limits live in `config/models.yaml` (`limits:`) and are enforced by `LLMClient`. Do not bypass them.
 
 ### 4. Security and data handling
 
